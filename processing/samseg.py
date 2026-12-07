@@ -1,6 +1,8 @@
 import argparse
 import os
 import re
+import shlex
+import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -24,9 +26,12 @@ def get_freesurfer_env(freesurfer_path):
         Environment variables (including PATH, FREESURFER_HOME, etc.) after sourcing
         SetUpFreeSurfer.sh, suitable for passing as subprocess.run(..., env=env)
     """
+    # FS_OVERRIDE=1 makes the setup script overwrite variables (e.g. SUBJECTS_DIR) that another FreeSurfer
+    # installation sourced in the calling shell may have set already
     cmd = f'''
-            export FREESURFER_HOME={freesurfer_path} && \
-            source {freesurfer_path}/SetUpFreeSurfer.sh > /dev/null && \
+            export FREESURFER_HOME={shlex.quote(freesurfer_path)} && \
+            export FS_OVERRIDE=1 && \
+            source {shlex.quote(os.path.join(freesurfer_path, 'SetUpFreeSurfer.sh'))} > /dev/null && \
             env -0
           '''
     result = subprocess.run(cmd, shell=True, executable='/bin/bash',
@@ -34,6 +39,13 @@ def get_freesurfer_env(freesurfer_path):
     env = dict(
         entry.split('=', 1) for entry in result.stdout.split('\0') if '=' in entry
     )
+
+    # make sure the FreeSurfer tools resolve to the requested installation and not to another one on the PATH
+    fs_home = os.path.realpath(freesurfer_path)
+    for tool in ('run_samseg', 'mri_coreg', 'mri_vol2vol', 'mri_convert'):
+        tool_path = shutil.which(tool, path=env.get('PATH', ''))
+        if tool_path is None or not os.path.realpath(tool_path).startswith(fs_home + os.sep):
+            raise RuntimeError(f'{tool} does not resolve to the FreeSurfer installation {freesurfer_path} (found: {tool_path}).')
     return env
 
 

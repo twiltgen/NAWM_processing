@@ -15,6 +15,10 @@ import shutil
 import argparse
 import numpy as np
 from datetime import datetime
+from pathlib import Path
+
+# make the processing package importable when this script is run directly (e.g. python3 nawm.py)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from processing.N4_bias_correction import bias_correct
 from processing.samseg import process_samseg
@@ -22,7 +26,7 @@ from processing.create_NAWM import create_NAWM_mask
 from processing.extract_intensity_features import extract_intensity_features, save_masked_image
 from processing.lst_ai import process_lst_ai
 from processing.registration import apply_warp_label
-from processing.utils import harmonize_affines
+from processing.utils import harmonize_affines, check_dependencies
 
 if __name__ == "__main__":
 
@@ -75,14 +79,16 @@ if __name__ == "__main__":
     parser.add_argument('--erosion_element',
                         dest='erosion_element',
                         help='Defines the dimensions of the structuring element used during NAWM mask erosion to avoid partial volume effects. (default: 3 3 3)',
-                        type=str,
-                        default=("3","3","3"))
-    
+                        nargs=3,
+                        type=int,
+                        default=[3, 3, 3])
+
     parser.add_argument('--WM_label',
                         dest='wm_label',
-                        help='Should be set to the label of WM in the provided SAMSEG segmentation. (default: 2 41)',
-                        type=str,
-                        default=("2","41"))
+                        help='Should be set to the label(s) of WM in the provided SAMSEG segmentation. (default: 2 41)',
+                        nargs='+',
+                        type=int,
+                        default=[2, 41])
     
     parser.add_argument('--intensity_map',
                         action='store_true',
@@ -93,10 +99,16 @@ if __name__ == "__main__":
     # Computing Resources
     parser.add_argument('--FS_path',
                         dest='fs_path',
-                        help='Path to freesurfer binaries.',
+                        help='Path to the FreeSurfer installation (FREESURFER_HOME, validated with v7.3.2). Required unless --masking_only is set.',
                         type=str,
-                        required=True)
-    
+                        default='')
+
+    parser.add_argument('--ants_path',
+                        dest='ants_path',
+                        help='Folder containing the ANTs binaries (default: N4BiasFieldCorrection on PATH).',
+                        type=str,
+                        default='')
+
     parser.add_argument('--lst_path',
                         dest='lst_path',
                         help='Path to the lst executable of the LST-AI environment (default: lst on PATH).',
@@ -126,8 +138,17 @@ if __name__ == "__main__":
         assert os.path.exists(args.samseg_seg), 'NAWM aborted. Please provide SAMSEG segmentation as a zipped nifti.'
         assert os.path.exists(args.lstai_seg), 'NAWM aborted. Please provide LST-AI segmentation as a zipped nifti.'
     assert not os.path.isfile(args.output), 'Please provide an output directory path, not a filename.'
-    assert len(args.erosion_element)==3, 'Please provide 3 values for the 3D dimensions of the erosion structuring element.'
-    assert os.path.exists(args.fs_path), 'Please provide a valid path to the freesurfer binaries.'
+    assert args.masking_only or os.path.exists(args.fs_path), 'Please provide a valid path to the FreeSurfer installation via --FS_path.'
+
+    # check that all external tools can be found before starting the (long) processing
+    try:
+        check_dependencies(ants_path=args.ants_path,
+                           fs_path=args.fs_path,
+                           lst_path=args.lst_path,
+                           full_mode=not args.masking_only)
+    except RuntimeError as error:
+        print(f'NAWM aborted. {error}')
+        sys.exit(1)
 
     if os.path.isfile(args.samseg_seg) and not args.masking_only:
         print("Existing SAMSEG segmentation may only be used with --masking_only flag.")
@@ -139,8 +160,8 @@ if __name__ == "__main__":
         sys.exit(1)
 
     # convert input
-    str_element = np.ones((float(args.erosion_element[0]), float(args.erosion_element[1]), float(args.erosion_element[2])))
-    wm_label = [int(label) for label in args.wm_label]
+    str_element = np.ones(tuple(args.erosion_element))
+    wm_label = args.wm_label
 
     ## make output path (in case it does not exist), before the temporary directory is created inside it
     if not os.path.exists(args.output):
@@ -231,7 +252,8 @@ if __name__ == "__main__":
     # run bias correction on T1w image
     print(f'{datetime.now()} Running bias-field correction on T1w image...')
     bias_correct(input_im       = path_orig_t1w,
-                    corrected_im   = path_bias_t1w)
+                 corrected_im   = path_bias_t1w,
+                 ants_path      = args.ants_path)
 
 
     # run full processing pipeline if masking_only flag is not set
@@ -280,26 +302,26 @@ if __name__ == "__main__":
         shutil.copy(path_lstai_stats_annotated, os.path.join(args.output, filename_lstai_stats_annotated))
 
 
-    # if masking_only flag is set, assume that SAMSEG and LST-AI segmentations are already available
-    print(f'{datetime.now()} NAWM processing assumes existing SAMSEG and LST-AI segmentations to be in T1w space.')
-
-
-    # check availability of required segmentations
-    if os.path.isfile(args.samseg_seg):
-        os.makedirs(os.path.dirname(path_samseg_seg), exist_ok=True)
-        shutil.copy(args.samseg_seg, path_samseg_seg)
+    # if masking_only flag is set, use the existing SAMSEG and LST-AI segmentations (assumed to be in T1w space)
     else:
-        print(f'{datetime.now()} Existing SAMSEG segmentation does not exist.')
-        print(f'{datetime.now()} Please provide a valid path via --samseg_seg.')
-        sys.exit(1)
-    
-    if os.path.isfile(args.lstai_seg):
-        os.makedirs(os.path.dirname(path_lstai_les_mask_t1w), exist_ok=True)
-        shutil.copy(args.lstai_seg, path_lstai_les_mask_t1w)
-    else:
-        print(f'{datetime.now()} Existing LST-AI segmentation does not exist.')
-        print(f'{datetime.now()} Please provide a valid path via --lstai_seg.')
-        sys.exit(1)
+        print(f'{datetime.now()} NAWM processing assumes existing SAMSEG and LST-AI segmentations to be in T1w space.')
+
+        # check availability of required segmentations
+        if os.path.isfile(args.samseg_seg):
+            os.makedirs(os.path.dirname(path_samseg_seg), exist_ok=True)
+            shutil.copy(args.samseg_seg, path_samseg_seg)
+        else:
+            print(f'{datetime.now()} Existing SAMSEG segmentation does not exist.')
+            print(f'{datetime.now()} Please provide a valid path via --samseg_seg.')
+            sys.exit(1)
+
+        if os.path.isfile(args.lstai_seg):
+            os.makedirs(os.path.dirname(path_lstai_les_mask_t1w), exist_ok=True)
+            shutil.copy(args.lstai_seg, path_lstai_les_mask_t1w)
+        else:
+            print(f'{datetime.now()} Existing LST-AI segmentation does not exist.')
+            print(f'{datetime.now()} Please provide a valid path via --lstai_seg.')
+            sys.exit(1)
 
 
     # create NAWM mask

@@ -1,6 +1,5 @@
 import argparse
 import subprocess
-import shlex
 
 def apply_warp_label(input_im, reference_im, affine, registered_im, reverse=False, threads=1):
     '''
@@ -28,18 +27,17 @@ def apply_warp_label(input_im, reference_im, affine, registered_im, reverse=Fals
     None
         This function produces the label image registered to the reference image.
     '''
-    if reverse:
-        cmd = (
-            f"greedy -threads {threads} -d 3 -rf {reference_im} -ri LABEL 0.2vox -rm {input_im} "
-            f"{registered_im} -r {affine},-1"
-        )
+    # ",-1" tells greedy to apply the inverse of the affine
+    if reverse and not affine.endswith(',-1'):
+        transform = f'{affine},-1'
     else:
-        cmd = (
-            f"greedy -threads {threads} -d 3 -rf {reference_im} -ri LABEL 0.2vox -rm {input_im} "
-            f"{registered_im} -r {affine}"
-        )
+        transform = affine
+    
+    # build command
+    cmd = ['greedy', '-threads', str(threads), '-d', '3', '-rf', reference_im, '-ri', 'LABEL', '0.2vox',
+           '-rm', input_im, registered_im, '-r', transform]
 
-    subprocess.run(shlex.split(cmd), check=True)
+    subprocess.run(cmd, check=True)
 
 if __name__ == "__main__":
 

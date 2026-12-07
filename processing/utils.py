@@ -1,4 +1,66 @@
+import os
+import shutil
 import nibabel as nib
+
+# FreeSurfer version the pipeline was validated with (SAMSEG results differ between versions)
+REQUIRED_FS_VERSION = '7.3.2'
+
+
+# dependency helpers
+def check_dependencies(ants_path='', fs_path='', lst_path='lst', full_mode=True):
+    """
+    This function checks that all external tools required by the NAWM pipeline can be found, so that the
+    pipeline fails right away with a clear message instead of after hours of processing.
+    It raises a RuntimeError listing all missing tools and prints a warning if the FreeSurfer version
+    differs from the validated version (REQUIRED_FS_VERSION).
+
+    Parameters:
+    -----------
+    ants_path : str
+        Folder containing the ANTs binaries (N4BiasFieldCorrection), or '' to search the PATH
+    fs_path : str
+        Path to the FreeSurfer installation (FREESURFER_HOME), only checked if full_mode is True
+    lst_path : str
+        Path to the lst executable of the LST-AI environment (or 'lst' if it is on PATH), only checked if full_mode is True
+    full_mode : bool
+        True if SAMSEG and LST-AI are run (i.e. not --masking_only)
+
+    Returns:
+    --------
+    None
+    """
+    problems = []
+
+    # ANTs (bias field correction), needed in both modes
+    if shutil.which('N4BiasFieldCorrection', path=ants_path or None) is None:
+        where = f'in {ants_path}' if ants_path else 'on PATH (or set --ants_path)'
+        problems.append(f'ANTs N4BiasFieldCorrection not found {where}.')
+
+    if full_mode:
+        # FreeSurfer (SAMSEG)
+        if not fs_path or not os.path.isfile(os.path.join(fs_path, 'SetUpFreeSurfer.sh')):
+            problems.append(f'FreeSurfer not found: {fs_path or "(empty)"} does not contain SetUpFreeSurfer.sh (set --FS_path).')
+        elif not os.path.isfile(os.path.join(fs_path, 'bin', 'run_samseg')):
+            problems.append(f'SAMSEG not found: {os.path.join(fs_path, "bin", "run_samseg")} does not exist.')
+        else:
+            stamp_file = os.path.join(fs_path, 'build-stamp.txt')
+            stamp = open(stamp_file).read().strip() if os.path.isfile(stamp_file) else 'unknown'
+            if f'-{REQUIRED_FS_VERSION}-' not in stamp:
+                print(f'WARNING: the pipeline was validated with FreeSurfer {REQUIRED_FS_VERSION}, '
+                      f'but {fs_path} is version "{stamp}". SAMSEG results may differ.')
+
+        # LST-AI and the tools it calls (HD-BET from the same environment, greedy on PATH)
+        lst_exe = shutil.which(lst_path)
+        if lst_exe is None:
+            problems.append(f'LST-AI executable not found: {lst_path} (set --lst_path).')
+        elif shutil.which('hd-bet', path=os.path.dirname(lst_exe) + os.pathsep + os.environ.get('PATH', '')) is None:
+            problems.append(f'HD-BET (hd-bet) not found next to {lst_exe} or on PATH.')
+        if shutil.which('greedy') is None:
+            problems.append('greedy not found on PATH (required by LST-AI and for the lesion mask registration).')
+
+    if problems:
+        raise RuntimeError('Missing dependencies:\n  - ' + '\n  - '.join(problems))
+
 
 # image helpers
 def harmonize_affines(input_path, output_path):
