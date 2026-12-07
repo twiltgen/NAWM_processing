@@ -1,4 +1,4 @@
-#!/usr/bin/env python -W ignore::DeprecationWarning
+#!/usr/bin/env python3
 # coding: utf-8
 
 """
@@ -32,7 +32,8 @@ from processing.utils import harmonize_affines, check_dependencies
 
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description='Segment / Label MS lesions according to McDonald criteria.')
+    parser = argparse.ArgumentParser(description='NAWM pipeline for one T1w/FLAIR image pair: T1w bias field correction, '
+                                                 'SAMSEG and LST-AI segmentation, eroded NAWM mask and NAWM intensity features.')
 
     # Input Images
     parser.add_argument('--t1',
@@ -71,7 +72,7 @@ if __name__ == "__main__":
                         help='Path to temp directory.',
                         type=str)
 
-    # Mode (segment only, annotate only, segment+annotate (default))
+    # Mode (full pipeline (default), or NAWM mask from existing segmentations)
     parser.add_argument('--masking_only',
                         action='store_true',
                         dest='masking_only',
