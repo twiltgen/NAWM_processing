@@ -19,6 +19,8 @@ the T1w and FLAIR images are processed with nawm.py, which writes its results to
 Each session gets a log file in <output_dir>/logs, and a summary table of the run is written to
 <output_dir>/logs/summary_<date>_<time>.csv.
 
+To process only some sessions, list them in a csv file with the columns subID and sesID and pass it with
+--cohort (IDs without "sub-"/"ses-", e.g. a row "01,01" for sub-01/ses-01).
 Sessions that were already processed are skipped, so the script can simply be started again after an
 interruption or after adding new sessions (use --overwrite to process them again).
 Run with --dry_run first to check which sessions are found.
@@ -47,17 +49,7 @@ NAWM_SCRIPT = REPO_DIR / 'processing' / 'nawm.py'
 FINAL_OUTPUT = 'desc-biascorr_label-NAWM_T1w_stats-intensity.csv'
 
 
-def normalize_labels(labels, prefix):
-    """
-    Returns the set of BIDS labels with prefix (e.g. 'sub-'), accepting labels given with or without it,
-    or None if no labels were given.
-    """
-    if not labels:
-        return None
-    return {label if label.startswith(prefix) else prefix + label for label in labels}
-
-
-def find_sessions(bids_dir, t1_suffix, flair_suffix, participant_labels=None, session_labels=None):
+def find_sessions(bids_dir, t1_suffix, flair_suffix, cohort=None):
     """
     This function searches the BIDS database for sessions and their T1w and FLAIR images.
     A session is usable if its anat folder contains exactly one file ending with t1_suffix and exactly one
@@ -71,10 +63,9 @@ def find_sessions(bids_dir, t1_suffix, flair_suffix, participant_labels=None, se
         End of the T1w file names (e.g. 'T1w.nii.gz' or 'space-mni_T1w.nii.gz')
     flair_suffix : str
         End of the FLAIR file names (e.g. 'FLAIR.nii.gz')
-    participant_labels : set of str or None
-        Only sessions of these subjects (with 'sub-' prefix), or all subjects if None
-    session_labels : set of str or None
-        Only these sessions (with 'ses-' prefix), or all sessions if None
+    cohort : list of tuple or None
+        Only these sessions, as (sub, ses) with prefixes (e.g. ('sub-01', 'ses-01')),
+        or all sessions of the database if None
 
     Returns:
     --------
@@ -82,23 +73,25 @@ def find_sessions(bids_dir, t1_suffix, flair_suffix, participant_labels=None, se
         One dict per session with the keys 'sub', 'ses' (None for databases without sessions), 'id',
         't1', 'flair' and 'problem' (empty string if the session can be processed)
     """
+    if cohort is None:
+        cohort = []
+        for sub_dir in sorted(p for p in bids_dir.glob('sub-*') if p.is_dir()):
+            ses_dirs = sorted(p for p in sub_dir.glob('ses-*') if p.is_dir())
+            # databases without sessions have the anat folder directly in the subject folder
+            cohort += [(sub_dir.name, ses_dir.name) for ses_dir in ses_dirs] or [(sub_dir.name, None)]
+
     sessions = []
-    for sub_dir in sorted(p for p in bids_dir.glob('sub-*') if p.is_dir()):
-        if participant_labels and sub_dir.name not in participant_labels:
-            continue
+    for sub, ses in cohort:
+        ses_dir = bids_dir / sub / ses if ses else bids_dir / sub
+        anat_dir = ses_dir / 'anat'
+        t1_files = sorted(anat_dir.glob(f'*{t1_suffix}'))
+        flair_files = sorted(anat_dir.glob(f'*{flair_suffix}'))
 
-        ses_dirs = sorted(p for p in sub_dir.glob('ses-*') if p.is_dir())
-        # databases without sessions have the anat folder directly in the subject folder
-        for ses_dir in ses_dirs or [None]:
-            ses = ses_dir.name if ses_dir else None
-            if session_labels and ses not in session_labels:
-                continue
-
-            anat_dir = (ses_dir or sub_dir) / 'anat'
-            t1_files = sorted(anat_dir.glob(f'*{t1_suffix}'))
-            flair_files = sorted(anat_dir.glob(f'*{flair_suffix}'))
-
-            problems = []
+        problems = []
+        if not ses_dir.is_dir():
+            # only possible for sessions listed in the cohort file
+            problems.append(f'not in the BIDS database ({ses_dir} not found)')
+        else:
             for name, files, suffix, option in (('T1w', t1_files, t1_suffix, '--t1_suffix'),
                                                 ('FLAIR', flair_files, flair_suffix, '--flair_suffix')):
                 if len(files) == 0:
@@ -107,12 +100,12 @@ def find_sessions(bids_dir, t1_suffix, flair_suffix, participant_labels=None, se
                     problems.append(f'{len(files)} {name} images (*{suffix}), use a more specific {option}: '
                                     + ', '.join(f.name for f in files))
 
-            sessions.append({'sub': sub_dir.name,
-                             'ses': ses,
-                             'id': f'{sub_dir.name}_{ses}' if ses else sub_dir.name,
-                             't1': str(t1_files[0]) if len(t1_files) == 1 else '',
-                             'flair': str(flair_files[0]) if len(flair_files) == 1 else '',
-                             'problem': '; '.join(problems)})
+        sessions.append({'sub': sub,
+                         'ses': ses,
+                         'id': f'{sub}_{ses}' if ses else sub,
+                         't1': str(t1_files[0]) if len(t1_files) == 1 else '',
+                         'flair': str(flair_files[0]) if len(flair_files) == 1 else '',
+                         'problem': '; '.join(problems)})
     return sessions
 
 
@@ -200,13 +193,10 @@ if __name__ == "__main__":
                         help='Output folder (default: <bids_dir>/derivatives/NAWM_pipeline).',
                         type=str,
                         default=None)
-    parser.add_argument('--participant_label',
-                        help='Only process these subjects (with or without "sub-"), e.g. --participant_label 01 02.',
-                        nargs='+',
-                        default=None)
-    parser.add_argument('--session_label',
-                        help='Only process these sessions (with or without "ses-"), e.g. --session_label 01.',
-                        nargs='+',
+    parser.add_argument('--cohort',
+                        help='CSV file listing the sessions to process, with the columns subID and sesID and one row '
+                             'per session (IDs without "sub-"/"ses-"). Default: all sessions of the database.',
+                        type=str,
                         default=None)
     parser.add_argument('--t1_suffix',
                         help='End of the T1w file names in the anat folders. Make it more specific if a session '
@@ -303,10 +293,14 @@ if __name__ == "__main__":
     except RuntimeError as error:
         dependency_error = error
 
+    # sessions listed in the cohort file
+    cohort = None
+    if args.cohort:
+        with open(args.cohort, newline='') as f:
+            cohort = [(f'sub-{row["subID"]}', f'ses-{row["sesID"]}') for row in csv.DictReader(f)]
+
     # find sessions and decide what to do with each of them
-    sessions = find_sessions(bids_dir, args.t1_suffix, args.flair_suffix,
-                             participant_labels=normalize_labels(args.participant_label, 'sub-'),
-                             session_labels=normalize_labels(args.session_label, 'ses-'))
+    sessions = find_sessions(bids_dir, args.t1_suffix, args.flair_suffix, cohort=cohort)
     for session in sessions:
         if session['problem']:
             session['status'] = 'skipped: input problem'
@@ -318,6 +312,8 @@ if __name__ == "__main__":
 
     print(f'BIDS database:  {bids_dir}')
     print(f'Output folder:  {output_dir}')
+    if args.cohort:
+        print(f'Cohort file:    {Path(args.cohort).resolve()} ({len(cohort)} sessions)')
     print(f'Sessions found: {len(sessions)}  (to process: {len(todo)}, '
           f'already processed: {sum(s["status"] == "skipped: already processed" for s in sessions)}, '
           f'input problems: {sum(s["status"] == "skipped: input problem" for s in sessions)})')
