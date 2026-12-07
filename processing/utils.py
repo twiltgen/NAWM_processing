@@ -1,10 +1,83 @@
 import os
 import shutil
+import re
 import nibabel as nib
 
 # FreeSurfer version the pipeline was validated with (SAMSEG results differ between versions)
 REQUIRED_FS_VERSION = '7.3.2'
 
+# bids helpers
+def getSubjectID(path):
+    """
+    This function extracts the subject ID from the file path (BIDS format)
+
+    Parameters:
+    -----------
+    path : str
+        Path to data file
+    
+    Returns:
+    --------
+    found : str 
+        BIDS-compliant subject ID
+    """
+    stringList = str(path).split("/")
+    indices = [i for i, s in enumerate(stringList) if 'sub-' in s]
+    try:
+        text = stringList[indices[0]]
+        found = re.search(r'sub-([a-zA-Z0-9]+)', text).group(1)
+    except (IndexError, AttributeError):
+        # no subject ID in the path
+        found = ''
+    return found
+
+def getSessionID(path):
+    """
+    This function extracts the session ID from the file path (BIDS format)
+
+    Parameters:
+    -----------
+    path : str
+        Path to data file
+
+    Returns:
+    --------
+    found : str
+        BIDS-compliant session ID ('' if the path contains no session, e.g. in databases without sessions)
+    """
+    stringList = str(path).split("/")
+    indices = [i for i, s in enumerate(stringList) if 'ses-' in s]
+    try:
+        text = stringList[indices[0]]
+        found = re.search(r'ses-([a-zA-Z0-9]+)', text).group(1)
+    except (IndexError, AttributeError):
+        # no session ID in the path
+        found = ''
+    return found
+
+def get_bids_prefix(path):
+    """
+    This function returns the BIDS prefix for the output file names of a session, built from the subject and
+    session ID in the file name of one of its images (e.g. the T1w image):
+    'sub-01_ses-01_' for sub-01_ses-01_T1w.nii.gz, or 'sub-01_' for sub-01_T1w.nii.gz (database without sessions).
+    Only the file name is used, so that folders above the BIDS database cannot be mistaken for the subject.
+
+    Parameters:
+    -----------
+    path : str
+        Path to data file (BIDS file name, starting with sub-<label>)
+
+    Returns:
+    --------
+    prefix : str
+        BIDS prefix of the output file names ('' if the file name contains no subject ID)
+    """
+    name = os.path.basename(path)
+    sub_id = getSubjectID(name)
+    ses_id = getSessionID(name)
+    if not sub_id:
+        return ''
+    return f'sub-{sub_id}_ses-{ses_id}_' if ses_id else f'sub-{sub_id}_'
 
 # dependency helpers
 def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='', full_mode=True):
