@@ -47,7 +47,15 @@ python3 pipeline/run_nawm_database.py \
 - Results are written to `<bids_dir>/derivatives/NAWM_pipeline/sub-<label>/ses-<label>/anat/` (change with `--output_dir`).
 - One log file per session and a summary table of each run (`summary_<date>_<time>.csv`) are written to `<output_dir>/logs/`.
 - Sessions that were already processed are skipped, so the script can simply be started again after an interruption or when new sessions are added. Use `--overwrite` to process them again.
-- `--participant_label` / `--session_label` restrict the run to some subjects/sessions.
+- To process only some sessions, list them in a csv file and pass it with `--cohort cohort.csv`.
+  The file needs the columns `subID` and `sesID`, one row per session, with the IDs without `sub-`/`ses-`:
+  ```
+  subID,sesID
+  01,01
+  01,02
+  02,01
+  ```
+  Listed sessions that are not found in the database are reported as input problems.
 - `--n_jobs` sessions are processed in parallel with `--threads` threads each.
 - The temp folder of a session is deleted after successful processing (keep it with `--keep_temp`) and kept for debugging if processing failed.
 
