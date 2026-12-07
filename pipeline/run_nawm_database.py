@@ -16,6 +16,8 @@ Example:
 For every session (sub-<label>/ses-<label>/anat, or sub-<label>/anat in databases without sessions)
 the T1w and FLAIR images are processed with nawm.py, which writes its results to
 <output_dir>/sub-<label>/ses-<label>/anat (default output_dir: <bids_dir>/derivatives/NAWM_pipeline).
+Afterwards, the subject and session of the T1w file name are put in front of the names of these files
+(e.g. desc-biascorr_T1w.nii.gz -> sub-01_ses-01_desc-biascorr_T1w.nii.gz).
 Each session gets a log file in <output_dir>/logs, and a summary table of the run is written to
 <output_dir>/logs/summary_<date>_<time>.csv.
 
@@ -23,6 +25,7 @@ To process only some sessions, list them in a csv file with the columns subID an
 --cohort (IDs without "sub-"/"ses-", e.g. a row "01,01" for sub-01/ses-01).
 Sessions that were already processed are skipped, so the script can simply be started again after an
 interruption or after adding new sessions (use --overwrite to process them again).
+All paths (database, output folder, cohort file, external tools) must be given as absolute paths.
 Run with --dry_run first to check which sessions are found.
 """
 import argparse
@@ -41,11 +44,12 @@ from pathlib import Path
 REPO_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_DIR))
 
-from processing.utils import check_dependencies
+from processing.utils import check_dependencies, get_bids_prefix
 
 NAWM_SCRIPT = REPO_DIR / 'processing' / 'nawm.py'
 
-# nawm.py copies this file to the output folder last, so it marks a successfully processed session
+# nawm.py copies this file to the output folder last, so it marks a successful nawm.py run. It is renamed last
+# (with the BIDS prefix of the session, e.g. sub-01_ses-01_), so the renamed file marks a successfully processed session.
 FINAL_OUTPUT = 'desc-biascorr_label-NAWM_T1w_stats-intensity.csv'
 
 
@@ -114,6 +118,35 @@ def session_dir(output_dir, session):
     return output_dir / session['sub'] / session['ses'] if session['ses'] else output_dir / session['sub']
 
 
+def final_output(output_dir, session):
+    """Returns the path of the file that marks a successfully processed session (FINAL_OUTPUT with the BIDS prefix)."""
+    return session_dir(output_dir, session) / 'anat' / (get_bids_prefix(session['t1']) + FINAL_OUTPUT)
+
+
+def add_bids_prefix(anat_dir, prefix):
+    """
+    This function puts the BIDS prefix of the session in front of the names of the files that nawm.py wrote to the
+    anat folder (e.g. desc-biascorr_T1w.nii.gz -> sub-01_ses-01_desc-biascorr_T1w.nii.gz). Files with the new name
+    from an earlier run are replaced. FINAL_OUTPUT is renamed last, so that it only gets its new name if all
+    other files were renamed.
+
+    Parameters:
+    -----------
+    anat_dir : Path
+        Output folder of the session, to which nawm.py wrote its results
+    prefix : str
+        BIDS prefix of the session (from get_bids_prefix, e.g. 'sub-01_ses-01_')
+
+    Returns:
+    --------
+    None
+    """
+    files = [f for f in anat_dir.iterdir() if f.is_file() and not f.name.startswith(prefix)]
+    # sort FINAL_OUTPUT to the end (False < True)
+    for file in sorted(files, key=lambda f: f.name == FINAL_OUTPUT):
+        file.replace(anat_dir / f'{prefix}{file.name}')
+
+
 def build_command(session, args, output_dir):
     """Returns the nawm.py command line for one session."""
     cmd = [sys.executable, '-u', str(NAWM_SCRIPT),
@@ -140,8 +173,20 @@ def run_session(session, args, output_dir, log_dir):
     """
     This function runs nawm.py for one session in a separate process (so that a failing session does not stop
     the other sessions) and writes its output to a log file.
+    After a successful run, the BIDS prefix of the session is put in front of the names of the output files.
     The temp folder is created fresh for every run and deleted after a successful run (unless --keep_temp is set);
     after a failed run it is kept for debugging.
+
+    Parameters:
+    -----------
+    session : dict
+        One session as returned by find_sessions()
+    args : argparse.Namespace
+        Command line arguments of the main script
+    output_dir : Path
+        Path of the output folder
+    log_dir : Path
+        Path of the log folder
 
     Returns:
     --------
@@ -150,14 +195,16 @@ def run_session(session, args, output_dir, log_dir):
     """
     anat_dir = session_dir(output_dir, session) / 'anat'
     temp_dir = session_dir(output_dir, session) / 'temp'
+    prefix = get_bids_prefix(session['t1'])
+    marker = final_output(output_dir, session)
     log_file = log_dir / f'{session["id"]}.log'
 
     # start from an empty temp folder (nawm.py reuses existing intermediate files) and remove the marker of a
     # previous run, so that a failed run cannot be mistaken for a successful one
     if temp_dir.exists():
         shutil.rmtree(temp_dir)
-    if (anat_dir / FINAL_OUTPUT).exists():
-        (anat_dir / FINAL_OUTPUT).unlink()
+    if marker.exists():
+        marker.unlink()
 
     cmd = build_command(session, args, output_dir)
 
@@ -171,9 +218,14 @@ def run_session(session, args, output_dir, log_dir):
         log.write(f'{datetime.now()} Command:\n{shlex.join(cmd)}\n\n')
         log.flush()
         returncode = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+
+        # nawm.py writes generic file names: if it finished successfully, put the BIDS prefix in front of them
+        if returncode == 0 and (anat_dir / FINAL_OUTPUT).exists():
+            add_bids_prefix(anat_dir, prefix)
+            
     minutes = (time.time() - start) / 60
 
-    success = returncode == 0 and (anat_dir / FINAL_OUTPUT).exists()
+    success = returncode == 0 and marker.exists()
     if success and not args.keep_temp:
         shutil.rmtree(temp_dir, ignore_errors=True)
     return {'status': 'done' if success else 'failed', 'minutes': round(minutes, 1), 'log': str(log_file)}
@@ -182,7 +234,8 @@ def run_session(session, args, output_dir, log_dir):
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(
-        description='Apply the NAWM pipeline (processing/nawm.py) to all T1w/FLAIR image pairs of a BIDS database.')
+        description='Apply the NAWM pipeline (processing/nawm.py) to all T1w/FLAIR image pairs of a BIDS database. '
+                    'All paths must be given as absolute paths.')
 
     # Database
     parser.add_argument('--bids_dir',
@@ -265,55 +318,65 @@ if __name__ == "__main__":
                         help='Keep the temp folder of successfully processed sessions (temp folders of failed sessions are always kept).',
                         action='store_true')
     parser.add_argument('--dry_run',
-                        help='Only list the sessions that would be processed and check the external tools.',
+                        help='Only report the sessions found and their input problems and check the external tools, '
+                             'without processing anything.',
                         action='store_true')
 
     args = parser.parse_args()
 
-    # input and output folders
-    bids_dir = Path(args.bids_dir).resolve()
+    # ----------------------------------------------------------------------------------------------------------------
+    # 1. Folders
+    # Check the BIDS database and set the output and log folders (all paths are expected to be absolute).
+    # ----------------------------------------------------------------------------------------------------------------
+    bids_dir = Path(args.bids_dir)
     if not bids_dir.is_dir():
         sys.exit(f'BIDS database not found: {bids_dir}')
-    output_dir = Path(args.output_dir).resolve() if args.output_dir else bids_dir / 'derivatives' / 'NAWM_pipeline'
+    output_dir = Path(args.output_dir) if args.output_dir else bids_dir / 'derivatives' / 'NAWM_pipeline'
     log_dir = output_dir / 'logs'
-    # absolute paths, so that they stay valid in the nawm.py processes
-    args.fs_path = os.path.abspath(args.fs_path)
-    if os.sep in args.lst_path:
-        args.lst_path = os.path.abspath(args.lst_path)
-    if args.ants_path:
-        args.ants_path = os.path.abspath(args.ants_path)
-    if args.greedy_path:
-        args.greedy_path = os.path.abspath(args.greedy_path)
 
-    # check the external tools once before starting
+    # ----------------------------------------------------------------------------------------------------------------
+    # 2. External tools
+    # Check once that all external tools can be found. A missing tool is only reported after the session overview,
+    # so that a dry run still lists the sessions.
+    # ----------------------------------------------------------------------------------------------------------------
     try:
-        check_dependencies(ants_path=args.ants_path, fs_path=args.fs_path, lst_path=args.lst_path,
-                           greedy_path=args.greedy_path, full_mode=True)
+        check_dependencies(ants_path=args.ants_path, 
+                           fs_path=args.fs_path, 
+                           lst_path=args.lst_path,
+                           greedy_path=args.greedy_path, 
+                           full_mode=True)
         dependency_error = None
     except RuntimeError as error:
         dependency_error = error
 
-    # sessions listed in the cohort file
+    # ----------------------------------------------------------------------------------------------------------------
+    # 3. Sessions
+    # Read the cohort file (if given), find the T1w/FLAIR images of each session and decide whether it is
+    # processed, or skipped because of an input problem or because it was already processed.
+    # ----------------------------------------------------------------------------------------------------------------
     cohort = None
     if args.cohort:
         with open(args.cohort, newline='') as f:
             cohort = [(f'sub-{row["subID"]}', f'ses-{row["sesID"]}') for row in csv.DictReader(f)]
 
-    # find sessions and decide what to do with each of them
     sessions = find_sessions(bids_dir, args.t1_suffix, args.flair_suffix, cohort=cohort)
     for session in sessions:
         if session['problem']:
             session['status'] = 'skipped: input problem'
-        elif (session_dir(output_dir, session) / 'anat' / FINAL_OUTPUT).exists() and not args.overwrite:
+        elif final_output(output_dir, session).exists() and not args.overwrite:
             session['status'] = 'skipped: already processed'
         else:
             session['status'] = 'to do'
     todo = [s for s in sessions if s['status'] == 'to do']
 
+    # ----------------------------------------------------------------------------------------------------------------
+    # 4. Overview
+    # Print the sessions found and their input problems. A dry run stops here, as does a run with missing tools.
+    # ----------------------------------------------------------------------------------------------------------------
     print(f'BIDS database:  {bids_dir}')
     print(f'Output folder:  {output_dir}')
     if args.cohort:
-        print(f'Cohort file:    {Path(args.cohort).resolve()} ({len(cohort)} sessions)')
+        print(f'Cohort file:    {args.cohort} ({len(cohort)} sessions)')
     print(f'Sessions found: {len(sessions)}  (to process: {len(todo)}, '
           f'already processed: {sum(s["status"] == "skipped: already processed" for s in sessions)}, '
           f'input problems: {sum(s["status"] == "skipped: input problem" for s in sessions)})')
@@ -322,40 +385,49 @@ if __name__ == "__main__":
             print(f'  {session["id"]}: {session["problem"]}')
 
     if not sessions:
-        sys.exit('No sessions found. Is --bids_dir the top folder of the BIDS database (containing the sub-* folders)?')
-
-    if args.dry_run:
-        print('\nDry run, sessions to process:')
-        for session in todo:
-            print(f'  {session["id"]}: {Path(session["t1"]).name}, {Path(session["flair"]).name}')
-        if todo:
-            print(f'\nCommand for the first session:\n{shlex.join(build_command(todo[0], args, output_dir))}')
+        sys.exit('No sessions found. Check the provided --bids_dir directory.')
 
     if dependency_error:
         print(f'\n{dependency_error}')
         sys.exit(1)
     if args.dry_run:
-        print('\nAll external tools were found.')
+        print('\nDry run: all external tools were found, no session was processed.')
         sys.exit(0)
 
-    # process the sessions
+    # ----------------------------------------------------------------------------------------------------------------
+    # 5. Processing
+    # Run nawm.py for the sessions to do, --n_jobs of them in parallel, each in its own process with its own log file.
+    # ----------------------------------------------------------------------------------------------------------------
     log_dir.mkdir(parents=True, exist_ok=True)
-    print(f'\n{datetime.now():%Y-%m-%d %H:%M:%S} Processing {len(todo)} session(s), {args.n_jobs} in parallel '
+    print(f'\n{datetime.now()} Processing {len(todo)} session(s), {args.n_jobs} in parallel '
           f'with {args.threads} threads each. Logs: {log_dir}')
+    
+    # pool of n_jobs threads; 
+    # each thread processes one session at a time with run_session, 
+    # which starts nawm.py as a separate process and waits for it
     with ThreadPoolExecutor(max_workers=max(1, args.n_jobs)) as executor:
+        # submit all sessions at once: the first n_jobs start immediately, the others wait in a queue and start as
+        # soon as a thread is free. Each future stands for the result of one session; the dict maps it to its session.
         futures = {executor.submit(run_session, session, args, output_dir, log_dir): session for session in todo}
+        # as_completed returns the futures in the order in which the sessions finish
         for count, future in enumerate(as_completed(futures), start=1):
             session = futures[future]
             try:
+                # add the result of run_session (status, minutes, log) to the session, for the summary table
                 session.update(future.result())
             except Exception as error:
-                # e.g. the log file could not be written; the other sessions continue
+                # error in run_session itself, e.g. the log file could not be written (a failing nawm.py does not
+                # end up here, it only sets the status to 'failed'); mark the session as failed, the others continue
                 session.update({'status': 'failed', 'problem': f'{type(error).__name__}: {error}'})
-            print(f'{datetime.now():%Y-%m-%d %H:%M:%S} [{count}/{len(todo)}] {session["id"]}: {session["status"]}'
+            # progress line, e.g. '[3/120] sub-01_ses-01: done (17.2 min)'
+            print(f'{datetime.now()} [{count}/{len(todo)}] {session["id"]}: {session["status"]}'
                   + (f' ({session["minutes"]} min)' if 'minutes' in session else '')
                   + (f', see {session["log"]}' if session['status'] == 'failed' and 'log' in session else ''))
 
-    # summary table of this run
+    # ----------------------------------------------------------------------------------------------------------------
+    # 6. Summary
+    # Write the status of all sessions to a summary table in the log folder and list the failed sessions.
+    # ----------------------------------------------------------------------------------------------------------------
     summary_file = log_dir / f'summary_{datetime.now():%Y%m%d_%H%M%S}.csv'
     columns = ['sub', 'ses', 'status', 'minutes', 'problem', 't1', 'flair', 'log']
     with open(summary_file, 'w', newline='') as f:
