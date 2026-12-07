@@ -62,18 +62,18 @@ def create_NAWM_mask(segmentation, lesion_seg, output_NAWM, WM_label=[2, 41], st
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description='Generate a NAWM mask using the SAMSEG segmentation and the LST-AI lesion mask')
-    parser.add_argument('-seg', '--input_segmentation', 
-                        help='Path of input T1w image.', 
+    parser.add_argument('-seg', '--input_segmentation',
+                        help='Path of input SAMSEG segmentation (WM labels 2 and 41).',
                         type=str,
                         required=True)
-    
-    parser.add_argument('-les', '--input_lesion_mask', 
-                        help='Path of input mask, within which the gradient should be calculated.', 
+
+    parser.add_argument('-les', '--input_lesion_mask',
+                        help='Path of input lesion mask (same space as the segmentation).',
                         type=str,
                         required=True)
-    
-    parser.add_argument('-o', '--output_nawm_mask', 
-                        help='Path of output gradient image.', 
+
+    parser.add_argument('-o', '--output_nawm_mask',
+                        help='Path of output eroded NAWM mask.',
                         type=str,
                         required=True)
     
