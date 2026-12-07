@@ -7,7 +7,7 @@ REQUIRED_FS_VERSION = '7.3.2'
 
 
 # dependency helpers
-def check_dependencies(ants_path='', fs_path='', lst_path='lst', full_mode=True):
+def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='', full_mode=True):
     """
     This function checks that all external tools required by the NAWM pipeline can be found, so that the
     pipeline fails right away with a clear message instead of after hours of processing.
@@ -22,6 +22,9 @@ def check_dependencies(ants_path='', fs_path='', lst_path='lst', full_mode=True)
         Path to the FreeSurfer installation (FREESURFER_HOME), only checked if full_mode is True
     lst_path : str
         Path to the lst executable of the LST-AI environment (or 'lst' if it is on PATH), only checked if full_mode is True
+    greedy_path : str
+        Folder containing the greedy executable (or the path of the executable itself), or '' to search the PATH,
+        only checked if full_mode is True
     full_mode : bool
         True if SAMSEG and LST-AI are run (i.e. not --masking_only)
 
@@ -49,14 +52,18 @@ def check_dependencies(ants_path='', fs_path='', lst_path='lst', full_mode=True)
                 print(f'WARNING: the pipeline was validated with FreeSurfer {REQUIRED_FS_VERSION}, '
                       f'but {fs_path} is version "{stamp}". SAMSEG results may differ.')
 
-        # LST-AI and the tools it calls (HD-BET from the same environment, greedy on PATH)
+        # LST-AI and the tools it calls (HD-BET from the same environment, greedy)
         lst_exe = shutil.which(lst_path)
         if lst_exe is None:
             problems.append(f'LST-AI executable not found: {lst_path} (set --lst_path).')
         elif shutil.which('hd-bet', path=os.path.dirname(lst_exe) + os.pathsep + os.environ.get('PATH', '')) is None:
             problems.append(f'HD-BET (hd-bet) not found next to {lst_exe} or on PATH.')
-        if shutil.which('greedy') is None:
-            problems.append('greedy not found on PATH (required by LST-AI and for the lesion mask registration).')
+
+        # greedy (LST-AI calls it by name, so the executable has to be named greedy)
+        greedy_dir = os.path.dirname(greedy_path) if os.path.isfile(greedy_path) else greedy_path
+        if shutil.which('greedy', path=greedy_dir or None) is None:
+            where = f'in {greedy_dir} (the executable has to be named greedy)' if greedy_dir else 'on PATH (or set --greedy_path)'
+            problems.append(f'greedy not found {where}; it is required by LST-AI and for the lesion mask registration.')
 
     if problems:
         raise RuntimeError('Missing dependencies:\n  - ' + '\n  - '.join(problems))

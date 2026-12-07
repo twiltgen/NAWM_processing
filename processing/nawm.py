@@ -2,11 +2,13 @@
 # coding: utf-8
 
 """
-REQUIRES
-> greedy
-> HD-BET
-> MNI atlas files
-> Model files
+NAWM pipeline for one T1w/FLAIR image pair.
+
+REQUIRES (external tools, with the versions the pipeline was validated with)
+> FreeSurfer 7.3.2 (SAMSEG)                                  --FS_path
+> LST-AI v2.0.0, with HD-BET installed in the same environment --lst_path
+> greedy (used by LST-AI and for the lesion mask registration) --greedy_path
+> ANTs (N4BiasFieldCorrection)                               --ants_path
 """
 import os
 import sys
@@ -111,10 +113,16 @@ if __name__ == "__main__":
 
     parser.add_argument('--lst_path',
                         dest='lst_path',
-                        help='Path to the lst executable of the LST-AI environment (default: lst on PATH).',
+                        help='Path to the lst executable of the LST-AI environment (validated with LST-AI v2.0.0; default: lst on PATH).',
                         type=str,
                         default='lst')
-    
+
+    parser.add_argument('--greedy_path',
+                        dest='greedy_path',
+                        help='Folder containing the greedy executable, used by LST-AI and for the lesion mask registration (default: greedy on PATH).',
+                        type=str,
+                        default='')
+
     parser.add_argument('--device',
                         dest='device',
                         help='Either int for GPU ID or "cpu" for CPU (default: 0)',
@@ -145,6 +153,7 @@ if __name__ == "__main__":
         check_dependencies(ants_path=args.ants_path,
                            fs_path=args.fs_path,
                            lst_path=args.lst_path,
+                           greedy_path=args.greedy_path,
                            full_mode=not args.masking_only)
     except RuntimeError as error:
         print(f'NAWM aborted. {error}')
@@ -180,7 +189,8 @@ if __name__ == "__main__":
     # nibabel (create_NAWM, extract_intensity_features) prefers the sform, while greedy
     # (registration in LST-AI and in this pipeline) reads the qform; if a prior co-registration
     # updated only the sform, the two disagree and the segmentation is mislocated.
-    # See CompImg/LST-AI#44 (LST-AI v1.1.0 does not do this itself). The originals are
+    # See CompImg/LST-AI#44 (LST-AI v1.1.0 does not do this itself; we harmonize here, so the
+    # pipeline does not depend on the LST-AI version doing it). The originals are
     # left untouched; the pipeline continues on work-dir copies.
     harmonized_t1 = os.path.join(work_dir, 'input_T1w.nii.gz')
     harmonized_flair = os.path.join(work_dir, 'input_FLAIR.nii.gz')
@@ -280,7 +290,8 @@ if __name__ == "__main__":
                        lst_path         = args.lst_path,
                        lesion_threshold = 15,
                        threads          = args.threads,
-                       device           = args.device)
+                       device           = args.device,
+                       greedy_path      = args.greedy_path)
 
         # register LST-AI lesion mask to T1w space
         print(f'{datetime.now()} Registering LST-AI lesion mask to T1w space...')
@@ -289,7 +300,8 @@ if __name__ == "__main__":
                          affine         = path_lstai_t1w_affine,
                          registered_im  = path_lstai_les_mask_t1w,
                          reverse        = True,
-                         threads        = args.threads)
+                         threads        = args.threads,
+                         greedy_path    = args.greedy_path)
         
         # store relevant SAMSEG and LST-AI files in output directory
         print(f'{datetime.now()} Storing SAMSEG and LST-AI results in output directory...')

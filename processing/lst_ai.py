@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def process_lst_ai(t1w, flair, seg_out, affine_out, lst_path, device='0',
-                   clipping=(0.5, 99.5), lesion_threshold=0, threads=1):
+                   clipping=(0.5, 99.5), lesion_threshold=0, threads=1, greedy_path=''):
     """
     This function applies LST-AI lesion segmentation (including lesion annotation) to one T1w/FLAIR image pair.
     LST-AI applies the required pre-processing steps itself (registration to MNI space and skull-stripping),
@@ -29,7 +29,8 @@ def process_lst_ai(t1w, flair, seg_out, affine_out, lst_path, device='0',
     affine_out : str
         Path of the output T1w -> MNI affine
     lst_path : str
-        Path to the lst executable of the LST-AI environment (or 'lst' if it is on PATH).
+        Path to the lst executable of the LST-AI environment (or 'lst' if it is on PATH). The pipeline is
+        validated with LST-AI v2.0.0 (v1.1.0 has the same command line and output files).
         Its folder is added to PATH, so that HD-BET installed in the same environment is found.
     device : str
         GPU ID (e.g. '0') or 'cpu'
@@ -39,6 +40,9 @@ def process_lst_ai(t1w, flair, seg_out, affine_out, lst_path, device='0',
         Minimum lesion volume threshold
     threads : int
         Number of threads used by LST-AI
+    greedy_path : str
+        Folder containing the greedy executable (or the path of the executable itself), or '' to use greedy from
+        the PATH. LST-AI calls greedy by name, so this folder is put first on the PATH of LST-AI.
 
     Returns:
     --------
@@ -54,6 +58,9 @@ def process_lst_ai(t1w, flair, seg_out, affine_out, lst_path, device='0',
     lst_exe = shutil.which(lst_path)
     if lst_exe is None:
         raise FileNotFoundError(f'LST-AI executable not found: {lst_path}')
+    greedy_dir = os.path.dirname(greedy_path) if os.path.isfile(greedy_path) else greedy_path
+    if greedy_dir and shutil.which('greedy', path=greedy_dir) is None:
+        raise FileNotFoundError(f'greedy not found in {greedy_dir}')
 
     # create output folder if it does not exist
     output_dir = os.path.dirname(seg_out)
@@ -82,9 +89,11 @@ def process_lst_ai(t1w, flair, seg_out, affine_out, lst_path, device='0',
     # case label for logging
     case = Path(t1w).name
 
-    # add the folder of the lst executable to PATH, so that LST-AI finds HD-BET of the same environment
+    # add the folder of the lst executable to PATH, so that LST-AI finds HD-BET of the same environment,
+    # and put the greedy folder (if given) in front, so that LST-AI uses this greedy
     env = os.environ.copy()
-    env['PATH'] = str(Path(lst_exe).parent) + os.pathsep + env.get('PATH', '')
+    path_dirs = ([greedy_dir] if greedy_dir else []) + [str(Path(lst_exe).parent), env.get('PATH', '')]
+    env['PATH'] = os.pathsep.join(path_dirs)
 
     # define command line for LST-AI (its standard outputs are also written to the temp folder,
     # since we only copy the required files to the output folder)
@@ -144,7 +153,7 @@ if __name__ == "__main__":
                         required=True)
 
     parser.add_argument('-lst', '--lst_path',
-                        help='Path to the lst executable of the LST-AI environment (default: lst on PATH).',
+                        help='Path to the lst executable of the LST-AI environment (validated with LST-AI v2.0.0; default: lst on PATH).',
                         type=str,
                         default='lst')
 
@@ -169,6 +178,11 @@ if __name__ == "__main__":
                         type=int,
                         default=0)
 
+    parser.add_argument('--greedy_path',
+                        help='Folder containing the greedy executable used by LST-AI (default: greedy on PATH).',
+                        type=str,
+                        default='')
+
     # read the arguments
     args = parser.parse_args()
 
@@ -181,4 +195,5 @@ if __name__ == "__main__":
                    device=args.device,
                    clipping=args.clipping,
                    lesion_threshold=args.lesion_threshold,
-                   threads=args.threads)
+                   threads=args.threads,
+                   greedy_path=args.greedy_path)
