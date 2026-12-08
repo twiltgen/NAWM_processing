@@ -8,7 +8,7 @@ For each T1w/FLAIR image pair the pipeline
 4. creates an eroded normal-appearing white matter (NAWM) mask: SAMSEG WM minus LST-AI lesions,
 5. extracts intensity features (mean, std, median, IQR, ...) and a histogram of the bias-corrected T1w image within the NAWM mask.
 
-<img width="2700" height="1782" alt="pipeline_overview" src="https://github.com/user-attachments/assets/2f12c5d5-cde4-48d3-a13b-512b71906e56" />
+![Overview of the NAWM pipeline](docs/pipeline_overview.png)
 
 ## Requirements
 External tools (please use these versions, so that results are comparable across centers):
