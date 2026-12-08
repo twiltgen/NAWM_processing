@@ -1,6 +1,7 @@
 import os
 import shutil
 import re
+from pathlib import Path
 import nibabel as nib
 
 # FreeSurfer version the pipeline was validated with (SAMSEG results differ between versions)
@@ -78,6 +79,31 @@ def get_bids_prefix(path):
     if not sub_id:
         return ''
     return f'sub-{sub_id}_ses-{ses_id}_' if ses_id else f'sub-{sub_id}_'
+
+def find_output_files(output_dir, suffix):
+    """
+    This function finds an output file of all sessions processed by run_nawm_database.py, i.e. the files
+    <output_dir>/sub-<label>/ses-<label>/anat/sub-<label>_ses-<label>_<suffix>
+    (or <output_dir>/sub-<label>/anat/sub-<label>_<suffix> in databases without sessions).
+    Files without this prefix (e.g. of sessions that failed) are not returned.
+
+    Parameters:
+    -----------
+    output_dir : str
+        Output folder of run_nawm_database.py (e.g. <bids_dir>/derivatives/NAWM_pipeline)
+    suffix : str
+        File name without the sub-<label>_ses-<label>_ prefix (e.g. 'samseg.stats')
+
+    Returns:
+    --------
+    files : list of tuple
+        (subject ID, session ID, path) of each file, sorted by path; the session ID is '' without sessions
+    """
+    paths = sorted(list(Path(output_dir).glob(f'sub-*/ses-*/anat/sub-*{suffix}')) +
+                   list(Path(output_dir).glob(f'sub-*/anat/sub-*{suffix}')))
+    # keep only <prefix><suffix> (e.g. not sub-01_ses-01_annotated_lesion_stats.csv for the suffix lesion_stats.csv)
+    return [(getSubjectID(path.name), getSessionID(path.name), path) for path in paths
+            if path.name == get_bids_prefix(path.name) + suffix]
 
 # dependency helpers
 def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='', full_mode=True):
