@@ -16,15 +16,91 @@ External tools (please use these versions, so that results are comparable across
 | Tool | Version | Passed to the pipeline with |
 |---|---|---|
 | [FreeSurfer](https://surfer.nmr.mgh.harvard.edu/) (SAMSEG) | 7.3.2 | `--FS_path` (FreeSurfer installation folder) |
-| [LST-AI](https://github.com/CompImg/LST-AI) (incl. HD-BET in the same environment) | v2.0.0 | `--lst_path` (the `lst` executable of the LST-AI environment) |
-| [greedy](https://sites.google.com/view/greedyreg) | as required by LST-AI | `--greedy_path` (folder with the `greedy` executable), or on `PATH` |
+| [LST-AI](https://github.com/CompImg/LST-AI) (incl. HD-BET) | v2.0.0 | `--lst_path` (the `lst` executable of the LST-AI environment) |
+| [greedy](https://sites.google.com/view/greedyreg) | 1.3.0-alpha | `--greedy_path` (folder with the `greedy` executable), or on `PATH` |
 | [ANTs](https://github.com/ANTsX/ANTs) (`N4BiasFieldCorrection`) | 2.5.2 | `--ants_path` (folder with the ANTs binaries), or on `PATH` |
 
-Python (tested with Python 3.13):
+If a tool is not installed yet, open the section for your operating system.
+The commands install everything into `$HOME/software` (any folder works); the arrow (→) gives the path to pass to the pipeline.
+
+<details>
+<summary><b>Linux</b> (tested on Ubuntu)</summary>
+
+Needs `wget`, `unzip` and `python3-venv` (Ubuntu: `sudo apt-get install wget unzip python3-venv`).
+
+**FreeSurfer 7.3.2.** Choose the archive for your distribution in the [7.3.2 download folder](https://surfer.nmr.mgh.harvard.edu/pub/dist/freesurfer/7.3.2/) (CentOS 7/8, Ubuntu 18/20/22) and request the free license file `license.txt` on the [registration page](https://surfer.nmr.mgh.harvard.edu/registration.html).
+```bash
+mkdir -p $HOME/software/freesurfer-7.3.2
+wget https://surfer.nmr.mgh.harvard.edu/pub/dist/freesurfer/7.3.2/freesurfer-linux-ubuntu22_amd64-7.3.2.tar.gz
+tar -xzf freesurfer-linux-ubuntu22_amd64-7.3.2.tar.gz -C $HOME/software/freesurfer-7.3.2
+cp license.txt $HOME/software/freesurfer-7.3.2/freesurfer/
+```
+→ `--FS_path $HOME/software/freesurfer-7.3.2/freesurfer` (the pipeline sets up the FreeSurfer environment itself).
+
+**ANTs 2.5.2.** Builds for other distributions (Ubuntu 18.04/20.04, CentOS 7) are on the [release page](https://github.com/ANTsX/ANTs/releases/tag/v2.5.2).
+```bash
+wget https://github.com/ANTsX/ANTs/releases/download/v2.5.2/ants-2.5.2-ubuntu-22.04-X64-gcc.zip
+unzip ants-2.5.2-ubuntu-22.04-X64-gcc.zip -d $HOME/software
+```
+→ `--ants_path $HOME/software/ants-2.5.2/bin`
+
+**greedy 1.3.0-alpha.**
+```bash
+wget -O greedy-1.3.0-alpha-Linux-x86_64.tar.gz https://sourceforge.net/projects/greedy-reg/files/Experimental/greedy-1.3.0-alpha-Linux-x86_64.tar.gz/download
+tar -xzf greedy-1.3.0-alpha-Linux-x86_64.tar.gz -C $HOME/software
+```
+→ `--greedy_path` the folder of the unpacked archive that contains the `greedy` executable
+
+**LST-AI v2.0.0** in its own Python environment (Python ≥ 3.10). HD-BET is installed with it; the model weights are downloaded at the first run.
+```bash
+python3 -m venv $HOME/software/lst_env
+source $HOME/software/lst_env/bin/activate
+# only with an NVIDIA GPU whose driver reports CUDA <= 12.8 in nvidia-smi: PyTorch for CUDA 12.6 first
+pip install --index-url https://download.pytorch.org/whl/cu126 torch
+pip install lst-ai==2.0.0rc1
+deactivate
+```
+→ `--lst_path $HOME/software/lst_env/bin/lst`
+
+</details>
+
+<details>
+<summary><b>macOS</b> (not tested)</summary>
+
+FreeSurfer 7.3.2 only exists for Intel Macs (officially macOS 10.14–12); on Apple silicon it has to run under Rosetta 2. LST-AI runs on the CPU (`--device cpu`). Otherwise the steps are the same as on Linux:
+
+- **FreeSurfer 7.3.2:** `freesurfer-darwin-macOS-7.3.2.tar.gz` from the [7.3.2 download folder](https://surfer.nmr.mgh.harvard.edu/pub/dist/freesurfer/7.3.2/), plus `license.txt` in the `freesurfer` folder.
+- **ANTs 2.5.2:** `ants-2.5.2-macos-14-ARM64-clang.zip` (Apple silicon) or `ants-2.5.2-macos-12-X64-clang.zip` (Intel) from the [release page](https://github.com/ANTsX/ANTs/releases/tag/v2.5.2).
+  The binaries are not signed, so allow them with `xattr -r -d com.apple.quarantine $HOME/software/ants-2.5.2/bin/*`.
+- **greedy 1.3.0-alpha:** `greedy-1.3.0-alpha-MacOS-arm64.dmg` (Apple silicon) or `greedy-1.3.0-alpha-MacOS-x86_64.dmg` (Intel) from [SourceForge](https://sourceforge.net/projects/greedy-reg/files/Experimental/); copy the `greedy` executable from the disk image into a folder and pass this folder with `--greedy_path`.
+- **LST-AI v2.0.0:** as on Linux, without the PyTorch line.
+
+</details>
+
+<details>
+<summary><b>Windows</b> (via WSL2)</summary>
+
+FreeSurfer has no Windows version, so the pipeline runs in WSL2 (Linux inside Windows). Install Ubuntu in PowerShell (as administrator):
+```powershell
+wsl --install -d Ubuntu-22.04
+```
+Then open the Ubuntu terminal and follow the Linux instructions, for the external tools and for the pipeline itself.
+For LST-AI on the GPU, the NVIDIA driver for Windows is sufficient (do not install a Linux NVIDIA driver inside WSL).
+Keep the data in the Linux file system of WSL (e.g. in `$HOME`); processing data under `/mnt/c/...` is much slower.
+
+</details>
+
+Python: the pipeline was developed and tested with Python 3.13 and the package versions in `requirements.txt`:
 ```bash
 python3 -m venv nawm_env
 source nawm_env/bin/activate
 pip install -r requirements.txt
+```
+These package versions need Python ≥ 3.12 (numpy 2.5.5, scipy 1.18.1), so `pip install -r requirements.txt` fails with older versions, e.g. Python 3.10 of Ubuntu 22.04.
+With an older Python (not tested), install the packages without fixed versions instead; pip then chooses the newest versions that support your Python
+(the minimum versions are needed for the functions used by the pipeline):
+```bash
+pip install matplotlib nibabel numpy pandas "scikit-image>=0.19" "scipy>=1.9"
 ```
 
 Both scripts check that all external tools can be found before they start processing.
