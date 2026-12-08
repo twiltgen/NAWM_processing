@@ -1,3 +1,4 @@
+import csv
 import os
 import shutil
 import re
@@ -80,30 +81,77 @@ def get_bids_prefix(path):
         return ''
     return f'sub-{sub_id}_ses-{ses_id}_' if ses_id else f'sub-{sub_id}_'
 
-def find_output_files(output_dir, suffix):
+def find_output_files(derivatives_dir, suffix, cohort=None):
     """
     This function finds an output file of all sessions processed by run_nawm_database.py, i.e. the files
-    <output_dir>/sub-<label>/ses-<label>/anat/sub-<label>_ses-<label>_<suffix>
-    (or <output_dir>/sub-<label>/anat/sub-<label>_<suffix> in databases without sessions).
+    <derivatives_dir>/sub-<label>/ses-<label>/anat/sub-<label>_ses-<label>_<suffix>
+    (or <derivatives_dir>/sub-<label>/anat/sub-<label>_<suffix> in databases without sessions).
     Files without this prefix (e.g. of sessions that failed) are not returned.
 
     Parameters:
     -----------
-    output_dir : str
+    derivatives_dir : str
         Output folder of run_nawm_database.py (e.g. <bids_dir>/derivatives/NAWM_pipeline)
     suffix : str
         File name without the sub-<label>_ses-<label>_ prefix (e.g. 'samseg.stats')
+    cohort : list of tuple or None
+        Only these sessions, as (subject ID, session ID) without 'sub-'/'ses-' (see read_cohort),
+        or all sessions if None
 
     Returns:
     --------
     files : list of tuple
         (subject ID, session ID, path) of each file, sorted by path; the session ID is '' without sessions
     """
-    paths = sorted(list(Path(output_dir).glob(f'sub-*/ses-*/anat/sub-*{suffix}')) +
-                   list(Path(output_dir).glob(f'sub-*/anat/sub-*{suffix}')))
+    paths = sorted(list(Path(derivatives_dir).glob(f'sub-*/ses-*/anat/sub-*{suffix}')) +
+                   list(Path(derivatives_dir).glob(f'sub-*/anat/sub-*{suffix}')))
     # keep only <prefix><suffix> (e.g. not sub-01_ses-01_annotated_lesion_stats.csv for the suffix lesion_stats.csv)
-    return [(getSubjectID(path.name), getSessionID(path.name), path) for path in paths
-            if path.name == get_bids_prefix(path.name) + suffix]
+    files = [(getSubjectID(path.name), getSessionID(path.name), path) for path in paths
+             if path.name == get_bids_prefix(path.name) + suffix]
+    if cohort is not None:
+        cohort = set(cohort)
+        files = [(sub_id, ses_id, path) for sub_id, ses_id, path in files if (sub_id, ses_id) in cohort]
+    return files
+
+def read_cohort(path):
+    """
+    This function reads a cohort file: a csv file with the columns subID and sesID, one row per session,
+    with the IDs without 'sub-'/'ses-' (the same format as the --cohort file of run_nawm_database.py).
+
+    Parameters:
+    -----------
+    path : str
+        Path of the cohort csv file
+
+    Returns:
+    --------
+    cohort : list of tuple
+        (subject ID, session ID) of each session
+    """
+    with open(path, newline='') as f:
+        return [(row['subID'], row['sesID']) for row in csv.DictReader(f)]
+
+def report_missing_sessions(df, sessions, what):
+    """
+    This function prints a warning listing the sessions that have no row in a collected data table.
+
+    Parameters:
+    -----------
+    df : dataframe
+        Collected data, with the columns sub-ID and ses-ID
+    sessions : list of tuple
+        Expected sessions, as (subject ID, session ID)
+    what : str
+        Name of the data for the warning (e.g. 'SAMSEG volumes')
+
+    Returns:
+    --------
+    None
+    """
+    missing = sorted(set(sessions) - set(zip(df['sub-ID'], df['ses-ID'])))
+    if missing:
+        print(f'WARNING: no {what} for {len(missing)} session(s): '
+              + ', '.join(f'sub-{sub}' + (f'_ses-{ses}' if ses else '') for sub, ses in missing))
 
 # dependency helpers
 def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='', full_mode=True):

@@ -150,15 +150,22 @@ Run `python3 pipeline/run_nawm_database.py --help` for all options.
 ### Collecting the results
 After `run_nawm_database.py` has finished, collect the results of all processed sessions in one table:
 ```bash
-python3 pipeline/collect_nawm_data.py --bids_dir /path/to/BIDS_database
+python3 pipeline/collect_nawm_data.py \
+    --derivatives_dir /path/to/BIDS_database/derivatives/NAWM_pipeline \
+    --output_dir /path/to/results \
+    --cohort /path/to/cohort.csv
 ```
-- Use the same `--bids_dir` (and `--output_dir`, if used) as for `run_nawm_database.py`.
-- The table is written to `<output_dir>/NAWM_data.csv` (change with `--csv`) and has one row per session: `sub-ID` and `ses-ID` (without `sub-`/`ses-`), followed by
+- `--derivatives_dir`: the folder with the pipeline results, i.e. the output folder of `run_nawm_database.py` (`<bids_dir>/derivatives/NAWM_pipeline`, or its `--output_dir`).
+- `--output_dir`: the folder in which the table `NAWM_data.csv` is saved (created if it does not exist; an existing table is overwritten).
+- `--cohort` (optional): only the sessions listed in this csv file are collected, otherwise all processed sessions.
+  The file has the same format as for `run_nawm_database.py` (columns `subID` and `sesID`, IDs without `sub-`/`ses-`). Listed sessions without results are reported.
+- All paths must be absolute paths.
+- The table has one row per session: `sub-ID` and `ses-ID` (without `sub-`/`ses-`), followed by
   - `NAWM_<feature>`: the NAWM intensity features (`mean`, `std`, `var`, `cov`, `median`, `iqr`, `mode`, `min`, `max`, `nb_voxels`),
   - `LST-AI_<stat>` and `LST-AI_<location>_<stat>`: number of lesions, number of lesion voxels and lesion volume, of all lesions and per location (Periventricular, Juxtacortical, Subcortical, Infratentorial),
   - `SAMSEG_<structure>`: the SAMSEG volumes in mm³, plus `SAMSEG_Intra-Cranial` (from `sbtiv.stats`) and `SAMSEG_Brain-Parenchyma`, the sum of the structures listed in [`docs/SAMSEG_brain_parenchyma_volumes.csv`](docs/SAMSEG_brain_parenchyma_volumes.csv).
 - Only sessions that were processed successfully are collected (their output files have the `sub-<label>_ses-<label>_` prefix). Sessions that are missing in one of the parts are reported, and their values for that part are left empty.
-- The three parts can also be collected separately, with the same options:
+- The three parts can also be collected separately, with the same options (each script saves its own table in `--output_dir`):
   `data_collection/collect_intensity_data.py` (→ `NAWM_intensity_data.csv`), `data_collection/collect_volumes_lstai.py` (→ `LST-AI_lesion_data.csv`)
   and `data_collection/collect_volumes_samseg.py` (→ `SAMSEG_volume_data.csv`).
 
