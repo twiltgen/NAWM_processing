@@ -49,18 +49,20 @@ unzip ants-2.5.2-ubuntu-22.04-X64-gcc.zip -d $HOME/software
 wget -O greedy-1.3.0-alpha-Linux-x86_64.tar.gz https://sourceforge.net/projects/greedy-reg/files/Experimental/greedy-1.3.0-alpha-Linux-x86_64.tar.gz/download
 tar -xzf greedy-1.3.0-alpha-Linux-x86_64.tar.gz -C $HOME/software
 ```
-→ `--greedy_path` the folder of the unpacked archive that contains the `greedy` executable
+→ `--greedy_path $HOME/software/greedy-1.3.0-alpha-Linux-x86_64/bin`
 
 **LST-AI v2.0.0** in its own Python environment (Python ≥ 3.10). HD-BET is installed with it; the model weights are downloaded at the first run.
 ```bash
 python3 -m venv $HOME/software/lst_env
 source $HOME/software/lst_env/bin/activate
-# only with an NVIDIA GPU whose driver reports CUDA <= 12.8 in nvidia-smi: PyTorch for CUDA 12.6 first
-pip install --index-url https://download.pytorch.org/whl/cu126 torch
 pip install lst-ai==2.0.0rc1
 deactivate
 ```
 → `--lst_path $HOME/software/lst_env/bin/lst`
+
+LST-AI also runs without a GPU (much slower): pass `--device cpu` to the pipeline.
+If your NVIDIA driver reports CUDA ≤ 12.8 in `nvidia-smi`, PyTorch from the default index cannot use the GPU;
+install PyTorch for CUDA 12.6 before LST-AI (after `source ...`): `pip install --index-url https://download.pytorch.org/whl/cu126 torch`.
 
 </details>
 
@@ -73,7 +75,7 @@ FreeSurfer 7.3.2 only exists for Intel Macs (officially macOS 10.14–12); on Ap
 - **ANTs 2.5.2:** `ants-2.5.2-macos-14-ARM64-clang.zip` (Apple silicon) or `ants-2.5.2-macos-12-X64-clang.zip` (Intel) from the [release page](https://github.com/ANTsX/ANTs/releases/tag/v2.5.2).
   The binaries are not signed, so allow them with `xattr -r -d com.apple.quarantine $HOME/software/ants-2.5.2/bin/*`.
 - **greedy 1.3.0-alpha:** `greedy-1.3.0-alpha-MacOS-arm64.dmg` (Apple silicon) or `greedy-1.3.0-alpha-MacOS-x86_64.dmg` (Intel) from [SourceForge](https://sourceforge.net/projects/greedy-reg/files/Experimental/); copy the `greedy` executable from the disk image into a folder and pass this folder with `--greedy_path`.
-- **LST-AI v2.0.0:** as on Linux, without the PyTorch line.
+- **LST-AI v2.0.0:** as on Linux (CPU only, `--device cpu`).
 
 </details>
 
