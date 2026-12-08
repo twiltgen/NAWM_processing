@@ -80,7 +80,7 @@ FreeSurfer 7.3.2 only exists for Intel Macs (officially macOS 10.14–12); on Ap
 </details>
 
 <details>
-<summary><b>Windows</b> (via WSL2)</summary>
+<summary><b>Windows</b> (via WSL2, not tested)</summary>
 
 FreeSurfer has no Windows version, so the pipeline runs in WSL2 (Linux inside Windows). Install Ubuntu in PowerShell (as administrator):
 ```powershell
