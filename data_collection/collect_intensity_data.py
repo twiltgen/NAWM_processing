@@ -1,79 +1,81 @@
+#!/usr/bin/env python3
+# coding: utf-8
+
+"""
+Collect the NAWM intensity features of all sessions processed by pipeline/run_nawm_database.py into one csv file
+(one row per session). Run it after the pipeline has finished.
+
+Example:
+    python3 data_collection/collect_intensity_data.py --bids_dir /data/my_BIDS_database
+"""
 import argparse
 import os
+import sys
 from datetime import datetime
-import pandas as pd
 from pathlib import Path
-from utils import getSubjectID, getSessionID
 
-        
-################################
-# main            
+import pandas as pd
+
+# make the processing package importable when this script is run directly
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from processing.utils import find_output_files
+
+# intensity features of nawm.py (with the sub-<label>_ses-<label>_ prefix added by run_nawm_database.py)
+INTENSITY_SUFFIX = 'desc-biascorr_label-NAWM_T1w_stats-intensity.csv'
+
+
+def collect_intensity_data(output_dir):
+    """
+    This function collects the intensity features of the bias-corrected T1w image within the NAWM of all sessions
+    processed by run_nawm_database.py.
+
+    Parameters:
+    -----------
+    output_dir : str
+        Output folder of run_nawm_database.py (e.g. <bids_dir>/derivatives/NAWM_pipeline)
+
+    Returns:
+    --------
+    df : dataframe
+        One row per session: sub-ID, ses-ID and the intensity features, named <ROI>_<feature> (e.g. NAWM_mean)
+    """
+    rows = []
+    for sub_id, ses_id, path in find_output_files(output_dir, INTENSITY_SUFFIX):
+        row = {'sub-ID': sub_id, 'ses-ID': ses_id}
+        # one row per ROI (the pipeline writes one row, ROI = NAWM)
+        for roi_stats in pd.read_csv(path).to_dict('records'):
+            roi = roi_stats.pop('ROI')
+            row.update({f'{roi}_{feature}': value for feature, value in roi_stats.items()})
+        rows.append(row)
+    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=['sub-ID', 'ses-ID'])
+
+
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description='Collect histogram data of image intensities within a specific region of interest (ROI).')
-    parser.add_argument('-i', '--input_directory', 
-                        help='Path of BIDS database.', 
+    parser = argparse.ArgumentParser(description='Collect the NAWM intensity features of all sessions processed by '
+                                                 'run_nawm_database.py into one csv file.')
+    parser.add_argument('--bids_dir',
+                        help='Path of the BIDS database.',
                         type=str,
                         required=True)
-    
-    parser.add_argument('-s', '--stats_suffix', 
-                        help="Suffix of the stats files that should be collected." 
-                        "Example: 'space-T1w_desc-eroded_label-NAWM_intensity_features.csv'.", 
+    parser.add_argument('--output_dir',
+                        help='Output folder of run_nawm_database.py (default: <bids_dir>/derivatives/NAWM_pipeline).',
                         type=str,
-                        required=True)
-    
-    parser.add_argument('--roi_name',
-                        help='Name of the region of interest (ROI) for which the stats were calculated. Example: "NAWM_patchD4_h0.02".',
+                        default='')
+    parser.add_argument('--csv',
+                        help='Path of the output csv file (default: <output_dir>/NAWM_intensity_data.csv).',
                         type=str,
-                        required=True)
-    
-    parser.add_argument('--derivatives',
-                        help='Name of the derivatives folder in the BIDS database. Example: "ANTs-v2.4.3".',
-                        type=str,
-                        required=True)
-    
-    parser.add_argument('-o', '--output_directory', 
-                        help='Destination folder for the output table with volume stats.', 
-                        type=str,
-                        required=True)
+                        default='')
 
     # read the arguments
     args = parser.parse_args()
+    output_dir = args.output_dir or os.path.join(args.bids_dir, 'derivatives', 'NAWM_pipeline')
+    csv_path = args.csv or os.path.join(output_dir, 'NAWM_intensity_data.csv')
 
-    bids_path = args.input_directory
-    stats_suff = args.stats_suffix
-    roi_name = args.roi_name
-    output_path = args.output_directory
-
-    # define suffixes and derivatives
-    stats_derivatives = args.derivatives
-    stats_deriv_path = os.path.join(bids_path, 'derivatives', stats_derivatives)
-    
-    # generate list with available statistics files
-    stats_list = sorted(list(Path(stats_deriv_path).rglob(f'*{stats_suff}')))
-    print(f'Number of csv files: {len(stats_list)}')
-    
-    # initialize empty dataframe into which we will write the stats data of all cases
-    df_stat = pd.DataFrame()
-    for i in range(len(stats_list)):
-
-        # get subject and session ID
-        subID = getSubjectID(stats_list[i])
-        sesID = getSessionID(stats_list[i])
-
-        # get stats of current session
-        loop_stat = pd.read_csv(stats_list[i])
-        loop_stat.insert(0, "ses-ID", sesID)
-        loop_stat.insert(0, "sub-ID", subID)
-
-        # select only the row of the current ROI
-        loop_stat = loop_stat[loop_stat['ROI'] == roi_name]
-
-        # write stats in the final dataframe
-        df_stat = pd.concat([df_stat, loop_stat])
-        print(f'sub-{subID}_ses-{sesID}: stats added.')
-
-    # write stats table to .csv file in chosen output directory
-    df_stat.to_csv(os.path.join(output_path, f'{roi_name}_{stats_suff}'), index=False)
-
-    print(f'{datetime.now()}: DONE!')
+    # collect the data and write the table
+    df = collect_intensity_data(output_dir)
+    if df.empty:
+        sys.exit(f'No processed sessions found in {output_dir}.')
+    df.to_csv(csv_path, index=False)
+    print(f'{datetime.now()}: intensity features of {len(df)} sessions written to {csv_path}')

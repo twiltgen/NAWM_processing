@@ -1,98 +1,112 @@
+#!/usr/bin/env python3
+# coding: utf-8
+
+"""
+Collect the SAMSEG volumes (all structures, intracranial volume and brain parenchyma volume) of all sessions
+processed by pipeline/run_nawm_database.py into one csv file (one row per session). Run it after the pipeline has finished.
+
+Example:
+    python3 data_collection/collect_volumes_samseg.py --bids_dir /data/my_BIDS_database
+"""
 import argparse
 import os
+import sys
+from datetime import datetime
+from pathlib import Path
+
 import pandas as pd
 
-from utils import getfileList, getSessionID, getSubjectID
+# make the processing package importable when this script is run directly
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-def combineStats(path, subID, sesID, brain_volumes):
-    '''
-    This function reads the _samseg.stats file and the _sbtiv.stats file of a session and merges both into a dataframe. 
-    In addition, the volume of the brain parenchyma is calculated using specific brain region volumes provided in the _samseg.stats file. 
-    The volumes that should be considered are listed in the brain_volumes csv file (its path is one of the input variables of this function).
+from processing.utils import find_output_files
+
+# SAMSEG stats (with the sub-<label>_ses-<label>_ prefix added by run_nawm_database.py)
+SAMSEG_SUFFIX = 'samseg.stats'
+TIV_SUFFIX = 'sbtiv.stats'
+
+# SAMSEG structures that are summed up to the brain parenchyma volume
+PARENCHYMA_LIST = str(Path(__file__).resolve().parents[1] / 'docs' / 'SAMSEG_brain_parenchyma_volumes.csv')
+
+
+def read_samseg_stats(path):
+    """
+    This function reads a SAMSEG stats file (lines '# Measure <structure>, <volume>, mm^3').
 
     Parameters:
     -----------
     path : str
-        Path to the BIDS derivatives directory (e.g., .../Database_BIDS/derivatives/samseg-7.3.2)
-    subID : str
-        Subject ID of the current session
-    sesID : str
-        Session ID of the current session
-    brain_volumes : str
-        Path of the csv file which contains a list of volumes that should be considered when calculating the brain parenchyma volume
-    
+        Path of the samseg.stats or sbtiv.stats file
+
     Returns:
     --------
-    df : dataframe 
-        Dataframe containing all volumes of the current session
-    '''
-    # define path of stat files and load them as dataframe
-    samseg_path = os.path.join(path, "sub-"+subID, "ses-"+sesID, "anat", "sub-"+subID+"_ses-"+sesID+"_space-T1w_samseg.stats")
-    tiv_path = os.path.join(path, "sub-"+subID, "ses-"+sesID, "anat", "sub-"+subID+"_ses-"+sesID+"_space-T1w_sbtiv.stats")
-    df_samseg_stat = pd.read_csv(samseg_path, header=None, names=["ROI", "volume", "unit"])
-    df_tiv_stat = pd.read_csv(tiv_path, header=None, names=["ROI", "volume", "unit"])
-    df_brain_volumes = pd.read_csv(brain_volumes, header=None, names=["ROI", "unit"])
+    volumes : series
+        Volumes in mm^3, indexed by the structure names (without '# Measure ')
+    """
+    stats = pd.read_csv(path, header=None, names=['ROI', 'volume', 'unit'], skipinitialspace=True)
+    return pd.Series(stats['volume'].values, index=stats['ROI'].str.replace('# Measure ', ''))
 
-    # calculate the brain volume based on the volumes listed in brain_volumes
-    # first, select only the volumes included in the barin_volumes list
-    df_brain_parenchyma = df_samseg_stat.loc[df_samseg_stat["ROI"].isin(df_brain_volumes["ROI"])]
-    # second, sum up all volumes and create a dataframe with the same structure as SAMSEG output
-    df_brain_parenchyma_stat = pd.DataFrame.from_dict({"ROI" : "# Measure Brain-Parenchyma",
-                                                       "volume" : [df_brain_parenchyma.sum()["volume"]],
-                                                       "unit" : "mm^3"})
 
-    # combine _samseg, _sbtiv, and brain_parenchyma and clean ROI names
-    df = pd.concat([df_samseg_stat, df_tiv_stat, df_brain_parenchyma_stat])
-    df["ROI"]=df["ROI"].str.replace("# Measure ","")
-    # transpose dataframe and clean indices and column names
-    df = df.loc[:,["ROI", "volume"]].reset_index().drop("index", axis=1)
-    df = df.transpose()
-    df.columns = list(df.iloc[0,0:])
-    df = df.drop(index = 'ROI').reset_index().drop("index", axis=1)
-    # add subject ID and session ID to the dataframe
-    df["sub-ID"] = subID
-    df["ses-ID"]= sesID
-    df_IDs=df[["sub-ID", "ses-ID"]]
-    df = df.drop(columns=["sub-ID", "ses-ID"])
-    df.insert(0, "ses-ID", df_IDs["ses-ID"])
-    df.insert(0, "sub-ID", df_IDs["sub-ID"])
+def collect_samseg_data(output_dir, parenchyma_list=PARENCHYMA_LIST):
+    """
+    This function collects the SAMSEG volumes of all sessions processed by run_nawm_database.py: the volumes of all
+    structures (samseg.stats), the intracranial volume (sbtiv.stats) and the brain parenchyma volume, i.e. the sum of
+    the structures listed in parenchyma_list.
 
-    return df
+    Parameters:
+    -----------
+    output_dir : str
+        Output folder of run_nawm_database.py (e.g. <bids_dir>/derivatives/NAWM_pipeline)
+    parenchyma_list : str
+        Path of the csv file with the structures of the brain parenchyma (same format as samseg.stats, without volumes)
 
-####################################################
-# main script
+    Returns:
+    --------
+    df : dataframe
+        One row per session: sub-ID, ses-ID and the volumes in mm^3, named SAMSEG_<structure>
+        (e.g. SAMSEG_Left-Cerebral-White-Matter, SAMSEG_Intra-Cranial, SAMSEG_Brain-Parenchyma)
+    """
+    parenchyma = pd.read_csv(parenchyma_list, header=None, names=['ROI', 'unit'])['ROI'].str.replace('# Measure ', '').tolist()
+
+    rows = []
+    for sub_id, ses_id, path in find_output_files(output_dir, SAMSEG_SUFFIX):
+        tiv_path = path.with_name(path.name[:-len(SAMSEG_SUFFIX)] + TIV_SUFFIX)
+        volumes = pd.concat([read_samseg_stats(path), read_samseg_stats(tiv_path)])
+        missing = [roi for roi in parenchyma if roi not in volumes.index]
+        if missing:
+            raise ValueError(f'{path} does not contain the brain parenchyma structures {missing}.')
+        volumes['Brain-Parenchyma'] = volumes[parenchyma].sum()
+        row = {'sub-ID': sub_id, 'ses-ID': ses_id}
+        row.update({f'SAMSEG_{roi}': volume for roi, volume in volumes.items()})
+        rows.append(row)
+    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=['sub-ID', 'ses-ID'])
+
+
 if __name__ == "__main__":
 
-    parser = argparse.ArgumentParser(description='Read Volumes of SAMSEG Longitudinal Segmentation.')
-    parser.add_argument('-i', '--input_directory', help='Folder of derivatives in BIDS database.', required=True)
-    parser.add_argument('-o', '--output_directory', help='Destination folder for the output table with volume stats.', default='/home/twiltgen/media/twiltgen/raid3/Tun/MR_database/Data/Database')
+    parser = argparse.ArgumentParser(description='Collect the SAMSEG volumes of all sessions processed by '
+                                                 'run_nawm_database.py into one csv file.')
+    parser.add_argument('--bids_dir',
+                        help='Path of the BIDS database.',
+                        type=str,
+                        required=True)
+    parser.add_argument('--output_dir',
+                        help='Output folder of run_nawm_database.py (default: <bids_dir>/derivatives/NAWM_pipeline).',
+                        type=str,
+                        default='')
+    parser.add_argument('--csv',
+                        help='Path of the output csv file (default: <output_dir>/SAMSEG_volume_data.csv).',
+                        type=str,
+                        default='')
 
     # read the arguments
     args = parser.parse_args()
+    output_dir = args.output_dir or os.path.join(args.bids_dir, 'derivatives', 'NAWM_pipeline')
+    csv_path = args.csv or os.path.join(output_dir, 'SAMSEG_volume_data.csv')
 
-    # get directories
-    parent_dir = os.path.dirname(os.path.dirname(__file__))
-    files_dir = os.path.join(parent_dir, 'files')
-    bp_dir = os.path.join(files_dir, 'SAMSEG_brain_parenchyma_volumes.csv')
-
-    # define path of the derivatives folder
-    derivatives_dir = os.path.join(args.input_directory, "derivatives/samseg-7.3.2")
-
-    # get a list with the paths of the _seg.mgz files 
-    # (we do this because we only want subject- and session-IDs for the cases that have been successfully segmented by SAMSEG)
-    seg_list = getfileList(path = derivatives_dir, 
-                        suffix = '*_seg.mgz')
-    # initialize empty dataframe into which we will write the stats data of all cases
-    df_stat = pd.DataFrame()
-    for i in range(len(seg_list)):
-        # get subject and session ID
-        subjectID = getSubjectID(seg_list[i])
-        sessionID = getSessionID(seg_list[i])
-        # get stats of current session
-        loop_stat = combineStats(derivatives_dir, subjectID, sessionID, bp_dir)
-        # write stats in the final dataframe
-        df_stat = pd.concat([df_stat, loop_stat])
-        print(f'sub-{subjectID}_ses-{sessionID}: stats added.')
-
-    # write stats table to .csv file in chosen output directory
-    df_stat.to_csv(os.path.join(args.output_directory, "volume_samseg_raw.csv"), index=False)
+    # collect the data and write the table
+    df = collect_samseg_data(output_dir)
+    if df.empty:
+        sys.exit(f'No processed sessions found in {output_dir}.')
+    df.to_csv(csv_path, index=False)
+    print(f'{datetime.now()}: SAMSEG volumes of {len(df)} sessions written to {csv_path}')
