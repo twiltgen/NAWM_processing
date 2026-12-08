@@ -11,7 +11,8 @@ For each T1w/FLAIR image pair the pipeline
 ![Overview of the NAWM pipeline](docs/pipeline_overview.png)
 
 ## Requirements
-External tools (please use these versions, so that results are comparable across centers):
+### External tools
+Please use these versions, so that results are comparable across centers:
 
 | Tool | Version | Passed to the pipeline with |
 |---|---|---|
@@ -52,6 +53,7 @@ tar -xzf greedy-1.3.0-alpha-Linux-x86_64.tar.gz -C $HOME/software
 → `--greedy_path $HOME/software/greedy-1.3.0-alpha-Linux-x86_64/bin`
 
 **LST-AI v2.0.0** in its own Python environment (Python ≥ 3.10). HD-BET is installed with it; the model weights are downloaded at the first run.
+So far, v2.0.0 is only available as release candidate `2.0.0rc1`.
 ```bash
 python3 -m venv $HOME/software/lst_env
 source $HOME/software/lst_env/bin/activate
@@ -69,7 +71,7 @@ install PyTorch for CUDA 12.6 before LST-AI (after `source ...`): `pip install -
 <details>
 <summary><b>macOS</b> (not tested)</summary>
 
-FreeSurfer 7.3.2 only exists for Intel Macs (officially macOS 10.14–12); on Apple silicon it has to run under Rosetta 2. LST-AI runs on the CPU (`--device cpu`). Otherwise the steps are the same as on Linux:
+FreeSurfer 7.3.2 only exists for Intel Macs (officially macOS 10.14–12); on Apple silicon it has to run under Rosetta 2. Otherwise the steps are the same as on Linux:
 
 - **FreeSurfer 7.3.2:** `freesurfer-darwin-macOS-7.3.2.tar.gz` from the [7.3.2 download folder](https://surfer.nmr.mgh.harvard.edu/pub/dist/freesurfer/7.3.2/), plus `license.txt` in the `freesurfer` folder.
 - **ANTs 2.5.2:** `ants-2.5.2-macos-14-ARM64-clang.zip` (Apple silicon) or `ants-2.5.2-macos-12-X64-clang.zip` (Intel) from the [release page](https://github.com/ANTsX/ANTs/releases/tag/v2.5.2).
@@ -92,7 +94,8 @@ Keep the data in the Linux file system of WSL (e.g. in `$HOME`); processing data
 
 </details>
 
-Python: the pipeline was developed and tested with Python 3.13 and the package versions in `requirements.txt`:
+### Python
+The pipeline was developed and tested with Python 3.13 and the package versions in `requirements.txt`:
 ```bash
 python3 -m venv nawm_env
 source nawm_env/bin/activate
@@ -105,10 +108,9 @@ With an older Python (not tested), install the packages without fixed versions i
 pip install matplotlib nibabel numpy pandas "scikit-image>=0.19" "scipy>=1.9"
 ```
 
-Both scripts check that all external tools can be found before they start processing.
-LST-AI runs on GPU 0 by default (`--device 0`); use `--device cpu` on machines without a GPU.
-
 ## Usage
+The processing scripts (`run_nawm_database.py` for a whole database, `nawm.py` for one image pair) check that all external tools can be found before they start processing.
+LST-AI runs on GPU 0 by default (`--device 0`); use `--device cpu` on machines without a GPU (much slower).
 
 ### Whole BIDS database (recommended)
 ```bash
@@ -129,7 +131,7 @@ python3 pipeline/run_nawm_database.py \
 - Results are written to `<bids_dir>/derivatives/NAWM_pipeline/sub-<label>/ses-<label>/anat/` (change with `--output_dir`), see [Output files](#output-files-per-session).
 - One log file per session and a summary table of each run (`summary_<date>_<time>.csv`) are written to `<output_dir>/logs/`.
 - Sessions that were already processed are skipped, so the script can simply be started again after an interruption or when new sessions are added. Use `--overwrite` to process them again.
-- To process only some sessions, list them in a csv file and pass it with `--cohort cohort.csv`.
+- To process only some sessions, list them in a csv file and pass it with `--cohort /path/to/cohort.csv`.
   The file needs the columns `subID` and `sesID`, one row per session, with the IDs without `sub-`/`ses-`:
   ```
   subID,sesID
@@ -174,7 +176,7 @@ python3 pipeline/collect_nawm_data.py \
 python3 processing/nawm.py \
     --t1 /path/to/sub-01_ses-01_T1w.nii.gz \
     --flair /path/to/sub-01_ses-01_FLAIR.nii.gz \
-    --output /path/to/derivatives/NAWM_pipeline/sub-01/ses-01/anat \
+    --output /path/to/output \
     --FS_path /path/to/freesurfer \
     --lst_path /path/to/lst-ai_env/bin/lst \
     --ants_path /path/to/ants/bin \
@@ -188,7 +190,7 @@ With `--masking_only` (plus `--samseg_seg` and `--lstai_seg`), existing SAMSEG a
 ## Output files (per session)
 `run_nawm_database.py` puts the subject and session of the T1w image in front of all file names in the `anat` output folder,
 `sub-<label>_ses-<label>_` (`sub-<label>_` in databases without sessions), e.g. `sub-01_ses-01_desc-biascorr_T1w.nii.gz`.
-`nawm.py` alone writes the file names below without this prefix. The files in the temp folder keep generic names.
+`nawm.py` alone writes the file names below without this prefix, so the collection scripts do not find its results. The files in the temp folder keep generic names.
 
 | File | Content |
 |---|---|
@@ -201,3 +203,5 @@ With `--masking_only` (plus `--samseg_seg` and `--lstai_seg`), existing SAMSEG a
 | `desc-biascorr_label-NAWM_T1w_stats-intensity.csv` | NAWM intensity features of the bias-corrected T1w image |
 | `desc-biascorr_label-NAWM_T1w_hist.png` | NAWM intensity histogram |
 | `desc-biascorr_label-NAWM_T1w.nii.gz` | NAWM-masked bias-corrected T1w image (only with `--intensity_map`) |
+
+With `--masking_only`, `nawm.py` writes only the bias-corrected T1w image and the NAWM files, not the SAMSEG and LST-AI files.
