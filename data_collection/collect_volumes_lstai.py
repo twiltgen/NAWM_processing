@@ -6,7 +6,9 @@ Collect the LST-AI lesion statistics (all lesions and per lesion location) of al
 pipeline/run_nawm_database.py into one csv file (one row per session). Run it after the pipeline has finished.
 
 Example:
-    python3 data_collection/collect_volumes_lstai.py --bids_dir /data/my_BIDS_database
+    python3 data_collection/collect_volumes_lstai.py \\
+        --derivatives_dir /data/my_BIDS_database/derivatives/NAWM_pipeline \\
+        --output_dir /data/results
 """
 import argparse
 import os
@@ -19,14 +21,14 @@ import pandas as pd
 # make the processing package importable when this script is run directly
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from processing.utils import find_output_files
+from processing.utils import find_output_files, read_cohort, report_missing_sessions
 
 # LST-AI lesion stats (with the sub-<label>_ses-<label>_ prefix added by run_nawm_database.py)
 LESION_SUFFIX = 'lesion_stats.csv'
 ANNOTATED_SUFFIX = 'annotated_lesion_stats.csv'
 
 
-def collect_lesion_data(output_dir):
+def collect_lesion_data(derivatives_dir, cohort=None):
     """
     This function collects the LST-AI lesion statistics of all sessions processed by run_nawm_database.py:
     the number of lesions, number of lesion voxels and lesion volume of all lesions (lesion_stats.csv) and per
@@ -34,8 +36,10 @@ def collect_lesion_data(output_dir):
 
     Parameters:
     -----------
-    output_dir : str
+    derivatives_dir : str
         Output folder of run_nawm_database.py (e.g. <bids_dir>/derivatives/NAWM_pipeline)
+    cohort : list of tuple or None
+        Only these sessions, as (subject ID, session ID) without 'sub-'/'ses-', or all sessions if None
 
     Returns:
     --------
@@ -44,7 +48,7 @@ def collect_lesion_data(output_dir):
         location (e.g. LST-AI_Periventricular_Lesion_Volume)
     """
     rows = []
-    for sub_id, ses_id, path in find_output_files(output_dir, LESION_SUFFIX):
+    for sub_id, ses_id, path in find_output_files(derivatives_dir, LESION_SUFFIX, cohort):
         row = {'sub-ID': sub_id, 'ses-ID': ses_id}
         # all lesions (one row; to_dict keeps the integer columns as integers)
         row.update({f'LST-AI_{stat}': value for stat, value in pd.read_csv(path).to_dict('records')[0].items()})
@@ -61,27 +65,32 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description='Collect the LST-AI lesion statistics of all sessions processed by '
                                                  'run_nawm_database.py into one csv file.')
-    parser.add_argument('--bids_dir',
-                        help='Path of the BIDS database.',
+    parser.add_argument('--derivatives_dir',
+                        help='Absolute path of the folder with the pipeline results (output folder of run_nawm_database.py, '
+                             'e.g. <bids_dir>/derivatives/NAWM_pipeline).',
                         type=str,
                         required=True)
     parser.add_argument('--output_dir',
-                        help='Output folder of run_nawm_database.py (default: <bids_dir>/derivatives/NAWM_pipeline).',
+                        help='Absolute path of the folder in which the csv file (LST-AI_lesion_data.csv) is saved.',
                         type=str,
-                        default='')
-    parser.add_argument('--csv',
-                        help='Path of the output csv file (default: <output_dir>/LST-AI_lesion_data.csv).',
+                        required=True)
+    parser.add_argument('--cohort',
+                        help='Absolute path of a csv file with the columns subID and sesID (IDs without "sub-"/"ses-") '
+                             'of the sessions whose data should be collected (default: all processed sessions).',
                         type=str,
                         default='')
 
     # read the arguments
     args = parser.parse_args()
-    output_dir = args.output_dir or os.path.join(args.bids_dir, 'derivatives', 'NAWM_pipeline')
-    csv_path = args.csv or os.path.join(output_dir, 'LST-AI_lesion_data.csv')
+    cohort = read_cohort(args.cohort) if args.cohort else None
+    csv_path = os.path.join(args.output_dir, 'LST-AI_lesion_data.csv')
 
     # collect the data and write the table
-    df = collect_lesion_data(output_dir)
+    df = collect_lesion_data(args.derivatives_dir, cohort)
+    if cohort is not None:
+        report_missing_sessions(df, cohort, 'LST-AI lesion statistics')
     if df.empty:
-        sys.exit(f'No processed sessions found in {output_dir}.')
+        sys.exit(f'No processed sessions found in {args.derivatives_dir}.')
+    os.makedirs(args.output_dir, exist_ok=True)
     df.to_csv(csv_path, index=False)
     print(f'{datetime.now()}: LST-AI lesion statistics of {len(df)} sessions written to {csv_path}')
