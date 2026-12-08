@@ -276,7 +276,7 @@ if __name__ == "__main__":
                         type=str,
                         default='')
     parser.add_argument('--greedy_path',
-                        help='Folder containing the greedy executable, used by LST-AI and for the lesion mask registration (default: greedy on PATH).',
+                        help='Folder containing the greedy executable, used for the lesion mask registration (default: greedy on PATH).',
                         type=str,
                         default='')
 

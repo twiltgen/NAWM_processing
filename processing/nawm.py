@@ -6,8 +6,8 @@ NAWM pipeline for one T1w/FLAIR image pair.
 
 REQUIRES (external tools, with the versions the pipeline was validated with)
 > FreeSurfer 7.3.2 (SAMSEG)                                  --FS_path
-> LST-AI v2.0.0, with HD-BET installed in the same environment --lst_path
-> greedy (used by LST-AI and for the lesion mask registration) --greedy_path
+> LST-AI v2.0.0 (incl. HD-BET)                               --lst_path
+> greedy 1.3.0-alpha (lesion mask registration)              --greedy_path
 > ANTs (N4BiasFieldCorrection)                               --ants_path
 """
 import os
@@ -120,7 +120,7 @@ if __name__ == "__main__":
 
     parser.add_argument('--greedy_path',
                         dest='greedy_path',
-                        help='Folder containing the greedy executable, used by LST-AI and for the lesion mask registration (default: greedy on PATH).',
+                        help='Folder containing the greedy executable, used for the lesion mask registration (default: greedy on PATH).',
                         type=str,
                         default='')
 

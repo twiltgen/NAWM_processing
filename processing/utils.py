@@ -125,18 +125,15 @@ def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='',
                 print(f'WARNING: the pipeline was validated with FreeSurfer {REQUIRED_FS_VERSION}, '
                       f'but {fs_path} is version "{stamp}". SAMSEG results may differ.')
 
-        # LST-AI and the tools it calls (HD-BET from the same environment, greedy)
-        lst_exe = shutil.which(lst_path)
-        if lst_exe is None:
+        # LST-AI (v2.0.0 installs HD-BET and greedy as Python packages in its own environment)
+        if shutil.which(lst_path) is None:
             problems.append(f'LST-AI executable not found: {lst_path} (set --lst_path).')
-        elif shutil.which('hd-bet', path=os.path.dirname(lst_exe) + os.pathsep + os.environ.get('PATH', '')) is None:
-            problems.append(f'HD-BET (hd-bet) not found next to {lst_exe} or on PATH.')
 
-        # greedy (LST-AI calls it by name, so the executable has to be named greedy)
+        # greedy executable for the registration of the lesion mask to T1w space (searched by name)
         greedy_dir = os.path.dirname(greedy_path) if os.path.isfile(greedy_path) else greedy_path
         if shutil.which('greedy', path=greedy_dir or None) is None:
             where = f'in {greedy_dir} (the executable has to be named greedy)' if greedy_dir else 'on PATH (or set --greedy_path)'
-            problems.append(f'greedy not found {where}; it is required by LST-AI and for the lesion mask registration.')
+            problems.append(f'greedy not found {where}; it is required for the lesion mask registration.')
 
     if problems:
         raise RuntimeError('Missing dependencies:\n  - ' + '\n  - '.join(problems))
@@ -149,8 +146,8 @@ def harmonize_affines(input_path, output_path):
     (nibabel-resolved) affine. Adapted from LST-AI (see https://github.com/CompImg/LST-AI/issues/44).
 
     A NIfTI file stores two affines. nibabel (used e.g. by create_NAWM and extract_intensity_features)
-    reads img.affine, which prefers the sform when sform_code > 0, while greedy (used by LST-AI for registration)
-    reads the qform. When an earlier co-registration step updates only the sform, the two disagree and
+    reads img.affine, which prefers the sform when sform_code > 0, while greedy (used by LST-AI and for the
+    lesion mask registration) reads the qform. When an earlier co-registration step updates only the sform, the two disagree and
     segmentations are mislocated. Setting both forms to img.affine keeps every downstream tool consistent.
     When the two forms already agree this is a no-op. Voxel data are not changed.
 

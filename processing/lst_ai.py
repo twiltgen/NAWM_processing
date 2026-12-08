@@ -31,7 +31,8 @@ def process_lst_ai(t1w, flair, seg_out, affine_out, lst_path, device='0',
     lst_path : str
         Path to the lst executable of the LST-AI environment (or 'lst' if it is on PATH). The pipeline is
         validated with LST-AI v2.0.0 (v1.1.0 has the same command line and output files).
-        Its folder is added to PATH, so that HD-BET installed in the same environment is found.
+        Its folder is added to PATH, so that tools installed in the same environment are found (LST-AI v1.1.0 calls
+        HD-BET by name; v2.0.0 uses HD-BET and greedy as Python packages).
     device : str
         GPU ID (e.g. '0') or 'cpu'
     clipping : tuple of float
@@ -42,7 +43,7 @@ def process_lst_ai(t1w, flair, seg_out, affine_out, lst_path, device='0',
         Number of threads used by LST-AI
     greedy_path : str
         Folder containing the greedy executable (or the path of the executable itself), or '' to use greedy from
-        the PATH. LST-AI calls greedy by name, so this folder is put first on the PATH of LST-AI.
+        the PATH. Only used by LST-AI v1.1.0, which calls greedy by name: this folder is put first on the PATH of LST-AI.
 
     Returns:
     --------
@@ -89,8 +90,8 @@ def process_lst_ai(t1w, flair, seg_out, affine_out, lst_path, device='0',
     # case label for logging
     case = Path(t1w).name
 
-    # add the folder of the lst executable to PATH, so that LST-AI finds HD-BET of the same environment,
-    # and put the greedy folder (if given) in front, so that LST-AI uses this greedy
+    # add the folder of the lst executable to PATH, so that LST-AI finds the tools of its environment,
+    # and put the greedy folder (if given) in front (only relevant for LST-AI v1.1.0, which calls hd-bet and greedy by name)
     env = os.environ.copy()
     path_dirs = ([greedy_dir] if greedy_dir else []) + [str(Path(lst_exe).parent), env.get('PATH', '')]
     env['PATH'] = os.pathsep.join(path_dirs)
@@ -179,7 +180,7 @@ if __name__ == "__main__":
                         default=0)
 
     parser.add_argument('--greedy_path',
-                        help='Folder containing the greedy executable used by LST-AI (default: greedy on PATH).',
+                        help='Folder containing the greedy executable, only used by LST-AI v1.1.0 (default: greedy on PATH).',
                         type=str,
                         default='')
 
