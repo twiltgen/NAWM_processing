@@ -99,9 +99,9 @@ Clone the repository and install the Python packages in a virtual environment.
 The pipeline was developed and tested with Python 3.13 and the package versions in `requirements.txt`:
 ```bash
 git clone https://github.com/twiltgen/NAWM_processing.git
-cd NAWM_processing
 python3 -m venv nawm_env
 source nawm_env/bin/activate
+cd NAWM_processing
 pip install -r requirements.txt
 ```
 These package versions need Python ≥ 3.12 (numpy 2.5.5, scipy 1.18.1), so `pip install -r requirements.txt` fails with older versions, e.g. Python 3.10 of Ubuntu 22.04.
