@@ -25,7 +25,11 @@ To process only some sessions, list them in a csv file with the columns subID an
 --cohort (IDs without "sub-"/"ses-", e.g. a row "01,01" for sub-01/ses-01).
 Sessions that were already processed are skipped, so the script can simply be started again after an
 interruption or after adding new sessions (use --overwrite to process them again).
-All paths (database, output folder, cohort file, external tools) must be given as absolute paths.
+Existing SAMSEG results can be used instead of running SAMSEG again (--samseg_dir, e.g.
+<bids_dir>/derivatives/samseg-7.3.2), and additionally existing LST-AI lesion masks in T1w space (--lstai_dir, then
+nawm.py runs with --masking_only). These folders need the same layout as the database (sub-<label>/ses-<label>/anat);
+the stats files have to be in the same folder as the segmentation. Sessions without them are skipped and reported.
+All paths (database, output folder, cohort file, existing segmentations, external tools) must be given as absolute paths.
 Run with --dry_run first to check which sessions are found.
 """
 import argparse
@@ -44,7 +48,7 @@ from pathlib import Path
 REPO_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_DIR))
 
-from processing.utils import check_dependencies, get_bids_prefix
+from processing.utils import check_dependencies, find_stats_files, get_bids_prefix, SAMSEG_STATS, LSTAI_STATS
 
 NAWM_SCRIPT = REPO_DIR / 'processing' / 'nawm.py'
 
@@ -53,11 +57,55 @@ NAWM_SCRIPT = REPO_DIR / 'processing' / 'nawm.py'
 FINAL_OUTPUT = 'desc-biascorr_label-NAWM_T1w_stats-intensity.csv'
 
 
-def find_sessions(bids_dir, t1_suffix, flair_suffix, cohort=None):
+def find_existing_segmentation(derivatives_dir, sub, ses, suffix, stats_names, name, option):
+    """
+    This function finds the existing segmentation of a session: the one file ending with suffix in
+    <derivatives_dir>/sub-<label>/ses-<label>/anat (or <derivatives_dir>/sub-<label>/anat without sessions),
+    with its stats files in the same folder (see find_stats_files).
+
+    Parameters:
+    -----------
+    derivatives_dir : Path
+        Folder with the existing segmentations (e.g. <bids_dir>/derivatives/samseg-7.3.2)
+    sub, ses : str
+        Subject and session folder names (ses is None for databases without sessions)
+    suffix : str
+        End of the file name of the segmentation (e.g. 'seg.nii.gz')
+    stats_names : tuple of str
+        Names of the stats files (SAMSEG_STATS or LSTAI_STATS)
+    name : str
+        Name of the segmentation for the problem message (e.g. 'SAMSEG segmentation')
+    option : str
+        Option that sets the suffix, for the problem message (e.g. '--samseg_suffix')
+
+    Returns:
+    --------
+    path : str
+        Path of the segmentation ('' if there is a problem)
+    problem : str
+        Why the segmentation cannot be used ('' if it can be used)
+    """
+    anat_dir = (derivatives_dir / sub / ses if ses else derivatives_dir / sub) / 'anat'
+    files = sorted(anat_dir.glob(f'*{suffix}'))
+    if len(files) == 0:
+        return '', f'no {name} (*{suffix}) in {anat_dir}'
+    if len(files) > 1:
+        return '', f'{len(files)} {name}s (*{suffix}), use a more specific {option}: ' + ', '.join(f.name for f in files)
+    try:
+        find_stats_files(files[0], stats_names)
+    except FileNotFoundError as error:
+        return '', str(error)
+    return str(files[0]), ''
+
+
+def find_sessions(bids_dir, t1_suffix, flair_suffix, cohort=None, samseg_dir=None, samseg_suffix='seg.nii.gz',
+                  lstai_dir=None, lstai_suffix='space-T1w_label-lesion_mask.nii.gz'):
     """
     This function searches the BIDS database for sessions and their T1w and FLAIR images.
     A session is usable if its anat folder contains exactly one file ending with t1_suffix and exactly one
     file ending with flair_suffix; otherwise the reason is stored in 'problem'.
+    If samseg_dir (and lstai_dir) are given, the existing segmentations of the session are searched as well
+    (see find_existing_segmentation), and a session without them is not usable either.
 
     Parameters:
     -----------
@@ -70,12 +118,21 @@ def find_sessions(bids_dir, t1_suffix, flair_suffix, cohort=None):
     cohort : list of tuple or None
         Only these sessions, as (sub, ses) with prefixes (e.g. ('sub-01', 'ses-01')),
         or all sessions of the database if None
+    samseg_dir : Path or None
+        Folder with existing SAMSEG segmentations, or None if SAMSEG is run
+    samseg_suffix : str
+        End of the file names of the existing SAMSEG segmentations
+    lstai_dir : Path or None
+        Folder with existing LST-AI lesion masks in T1w space, or None if LST-AI is run
+    lstai_suffix : str
+        End of the file names of the existing LST-AI lesion masks
 
     Returns:
     --------
     sessions : list of dict
         One dict per session with the keys 'sub', 'ses' (None for databases without sessions), 'id',
-        't1', 'flair' and 'problem' (empty string if the session can be processed)
+        't1', 'flair', 'samseg_seg', 'lstai_seg' ('' if not used) and 'problem' (empty string if the session
+        can be processed)
     """
     if cohort is None:
         cohort = []
@@ -104,11 +161,24 @@ def find_sessions(bids_dir, t1_suffix, flair_suffix, cohort=None):
                     problems.append(f'{len(files)} {name} images (*{suffix}), use a more specific {option}: '
                                     + ', '.join(f.name for f in files))
 
+        # existing segmentations (if used)
+        samseg_seg = lstai_seg = ''
+        if samseg_dir:
+            samseg_seg, problem = find_existing_segmentation(samseg_dir, sub, ses, samseg_suffix, SAMSEG_STATS,
+                                                             'SAMSEG segmentation', '--samseg_suffix')
+            problems += [problem] if problem else []
+        if lstai_dir:
+            lstai_seg, problem = find_existing_segmentation(lstai_dir, sub, ses, lstai_suffix, LSTAI_STATS,
+                                                            'LST-AI lesion mask', '--lstai_suffix')
+            problems += [problem] if problem else []
+
         sessions.append({'sub': sub,
                          'ses': ses,
                          'id': f'{sub}_{ses}' if ses else sub,
                          't1': str(t1_files[0]) if len(t1_files) == 1 else '',
                          'flair': str(flair_files[0]) if len(flair_files) == 1 else '',
+                         'samseg_seg': samseg_seg,
+                         'lstai_seg': lstai_seg,
                          'problem': '; '.join(problems)})
     return sessions
 
@@ -154,12 +224,17 @@ def build_command(session, args, output_dir):
            '--flair', session['flair'],
            '--output', str(session_dir(output_dir, session) / 'anat'),
            '--temp', str(session_dir(output_dir, session) / 'temp'),
-           '--FS_path', args.fs_path,
            '--lst_path', args.lst_path,
            '--device', args.device,
            '--threads', str(args.threads),
            '--erosion_element', *[str(x) for x in args.erosion_element],
            '--WM_label', *[str(x) for x in args.wm_label]]
+    if session['samseg_seg']:
+        cmd += ['--samseg_seg', session['samseg_seg']]
+    if session['lstai_seg']:
+        cmd += ['--masking_only', '--lstai_seg', session['lstai_seg']]
+    if args.fs_path:
+        cmd += ['--FS_path', args.fs_path]
     if args.ants_path:
         cmd += ['--ants_path', args.ants_path]
     if args.greedy_path:
@@ -261,14 +336,39 @@ if __name__ == "__main__":
                         type=str,
                         default='FLAIR.nii.gz')
 
+    # Existing segmentations (optional)
+    parser.add_argument('--samseg_dir',
+                        help='Folder with existing SAMSEG results in the layout of the database (sub-<label>/ses-<label>/anat), '
+                             'e.g. <bids_dir>/derivatives/samseg-7.3.2. SAMSEG is then not run. The files ending with '
+                             'samseg.stats and sbtiv.stats have to be in the same folder as the segmentation.',
+                        type=str,
+                        default=None)
+    parser.add_argument('--samseg_suffix',
+                        help='End of the file names of the existing SAMSEG segmentations (nii.gz) in --samseg_dir (default: seg.nii.gz).',
+                        type=str,
+                        default='seg.nii.gz')
+    parser.add_argument('--lstai_dir',
+                        help='Folder with existing LST-AI lesion masks in T1w space, in the layout of the database; only '
+                             'together with --samseg_dir. LST-AI is then not run (nawm.py --masking_only). The files ending '
+                             'with lesion_stats.csv and annotated_lesion_stats.csv have to be in the same folder as the mask.',
+                        type=str,
+                        default=None)
+    parser.add_argument('--lstai_suffix',
+                        help='End of the file names of the existing LST-AI lesion masks in --lstai_dir '
+                             '(default: space-T1w_label-lesion_mask.nii.gz).',
+                        type=str,
+                        default='space-T1w_label-lesion_mask.nii.gz')
+
     # External tools
     parser.add_argument('--FS_path',
                         dest='fs_path',
-                        help='Path to the FreeSurfer installation (FREESURFER_HOME, validated with v7.3.2).',
+                        help='Path to the FreeSurfer installation (FREESURFER_HOME, validated with v7.3.2). '
+                             'Required unless --samseg_dir is given.',
                         type=str,
-                        required=True)
+                        default='')
     parser.add_argument('--lst_path',
-                        help='Path to the lst executable of the LST-AI environment (validated with LST-AI v2.0.0; default: lst on PATH).',
+                        help='Path to the lst executable of the LST-AI environment (validated with LST-AI v2.0.0; default: lst on PATH). '
+                             'Not needed with --lstai_dir.',
                         type=str,
                         default='lst')
     parser.add_argument('--ants_path',
@@ -323,14 +423,22 @@ if __name__ == "__main__":
                         action='store_true')
 
     args = parser.parse_args()
+    if args.lstai_dir and not args.samseg_dir:
+        parser.error('--lstai_dir can only be used together with --samseg_dir (nawm.py --masking_only needs both segmentations).')
 
     # ----------------------------------------------------------------------------------------------------------------
     # 1. Folders
-    # Check the BIDS database and set the output and log folders (all paths are expected to be absolute).
+    # Check the BIDS database and the folders with existing segmentations, and set the output and log folders
+    # (all paths are expected to be absolute).
     # ----------------------------------------------------------------------------------------------------------------
     bids_dir = Path(args.bids_dir)
     if not bids_dir.is_dir():
         sys.exit(f'BIDS database not found: {bids_dir}')
+    samseg_dir = Path(args.samseg_dir) if args.samseg_dir else None
+    lstai_dir = Path(args.lstai_dir) if args.lstai_dir else None
+    for folder, option in ((samseg_dir, '--samseg_dir'), (lstai_dir, '--lstai_dir')):
+        if folder and not folder.is_dir():
+            sys.exit(f'Folder of {option} not found: {folder}')
     output_dir = Path(args.output_dir) if args.output_dir else bids_dir / 'derivatives' / 'NAWM_pipeline'
     log_dir = output_dir / 'logs'
 
@@ -340,31 +448,36 @@ if __name__ == "__main__":
     # so that a dry run still lists the sessions.
     # ----------------------------------------------------------------------------------------------------------------
     try:
-        check_dependencies(ants_path=args.ants_path, 
-                           fs_path=args.fs_path, 
+        check_dependencies(ants_path=args.ants_path,
+                           fs_path=args.fs_path,
                            lst_path=args.lst_path,
-                           greedy_path=args.greedy_path, 
-                           full_mode=True)
+                           greedy_path=args.greedy_path,
+                           run_samseg=samseg_dir is None,
+                           run_lstai=lstai_dir is None)
         dependency_error = None
     except RuntimeError as error:
         dependency_error = error
 
     # ----------------------------------------------------------------------------------------------------------------
     # 3. Sessions
-    # Read the cohort file (if given), find the T1w/FLAIR images of each session and decide whether it is
-    # processed, or skipped because of an input problem or because it was already processed.
+    # Read the cohort file (if given), find the T1w/FLAIR images (and existing segmentations) of each session and
+    # decide whether it is processed, or skipped because it was already processed or because of an input problem.
     # ----------------------------------------------------------------------------------------------------------------
     cohort = None
     if args.cohort:
         with open(args.cohort, newline='') as f:
             cohort = [(f'sub-{row["subID"]}', f'ses-{row["sesID"]}') for row in csv.DictReader(f)]
 
-    sessions = find_sessions(bids_dir, args.t1_suffix, args.flair_suffix, cohort=cohort)
+    sessions = find_sessions(bids_dir, args.t1_suffix, args.flair_suffix, cohort=cohort,
+                             samseg_dir=samseg_dir, samseg_suffix=args.samseg_suffix,
+                             lstai_dir=lstai_dir, lstai_suffix=args.lstai_suffix)
     for session in sessions:
-        if session['problem']:
-            session['status'] = 'skipped: input problem'
-        elif final_output(output_dir, session).exists() and not args.overwrite:
+        # already processed sessions are not reported as input problems, e.g. sessions that were processed without
+        # --samseg_dir in an earlier run and have no existing SAMSEG segmentation
+        if session['t1'] and final_output(output_dir, session).exists() and not args.overwrite:
             session['status'] = 'skipped: already processed'
+        elif session['problem']:
+            session['status'] = 'skipped: input problem'
         else:
             session['status'] = 'to do'
     todo = [s for s in sessions if s['status'] == 'to do']
@@ -377,11 +490,15 @@ if __name__ == "__main__":
     print(f'Output folder:  {output_dir}')
     if args.cohort:
         print(f'Cohort file:    {args.cohort} ({len(cohort)} sessions)')
+    if samseg_dir:
+        print(f'Existing SAMSEG segmentations: {samseg_dir} (*{args.samseg_suffix}), SAMSEG is not run')
+    if lstai_dir:
+        print(f'Existing LST-AI lesion masks:  {lstai_dir} (*{args.lstai_suffix}), LST-AI is not run (--masking_only)')
     print(f'Sessions found: {len(sessions)}  (to process: {len(todo)}, '
           f'already processed: {sum(s["status"] == "skipped: already processed" for s in sessions)}, '
           f'input problems: {sum(s["status"] == "skipped: input problem" for s in sessions)})')
     for session in sessions:
-        if session['problem']:
+        if session['status'] == 'skipped: input problem':
             print(f'  {session["id"]}: {session["problem"]}')
 
     if not sessions:
@@ -429,7 +546,7 @@ if __name__ == "__main__":
     # Write the status of all sessions to a summary table in the log folder and list the failed sessions.
     # ----------------------------------------------------------------------------------------------------------------
     summary_file = log_dir / f'summary_{datetime.now():%Y%m%d_%H%M%S}.csv'
-    columns = ['sub', 'ses', 'status', 'minutes', 'problem', 't1', 'flair', 'log']
+    columns = ['sub', 'ses', 'status', 'minutes', 'problem', 't1', 'flair', 'samseg_seg', 'lstai_seg', 'log']
     with open(summary_file, 'w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=columns, extrasaction='ignore')
         writer.writeheader()
