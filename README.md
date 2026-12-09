@@ -122,17 +122,53 @@ python3 pipeline/run_nawm_database.py \
     --greedy_path /path/to/greedy/bin \
     --n_jobs 3 --threads 8
 ```
-- Run it with `--dry_run` first: it reports the number of sessions found and their input problems and checks the external tools without processing anything.
-- All paths (`--bids_dir`, `--output_dir`, `--cohort`, `--samseg_dir`, `--lstai_dir`, `--FS_path`, `--lst_path`, `--ants_path`, `--greedy_path`) must be absolute paths.
+Run it with `--dry_run` first: it reports the number of sessions found and their input problems and checks the external tools without processing anything.
+
+**Options** (all paths must be absolute paths; `python3 pipeline/run_nawm_database.py --help` shows the same list)
+
+*Database*
+- `--bids_dir`: the BIDS database (required).
+- `--output_dir`: folder for the results (default: `<bids_dir>/derivatives/NAWM_pipeline`).
+- `--cohort`: csv file with the sessions to process (default: all sessions of the database), see below.
+- `--t1_suffix`: end of the T1w file names (default: `T1w.nii.gz`).
+- `--flair_suffix`: end of the FLAIR file names (default: `FLAIR.nii.gz`).
+
+*Existing segmentations*, see [Using existing SAMSEG and LST-AI results](#using-existing-samseg-and-lst-ai-results)
+- `--samseg_dir`: folder with existing SAMSEG results; SAMSEG is then not run.
+- `--samseg_suffix`: end of the file names of the existing SAMSEG segmentations (default: `seg.nii.gz`).
+- `--lstai_dir`: folder with existing LST-AI lesion masks in T1w space, only together with `--samseg_dir`; LST-AI is then not run either.
+- `--lstai_suffix`: end of the file names of the existing LST-AI lesion masks (default: `space-T1w_label-lesion_mask.nii.gz`).
+
+*External tools*, see [Requirements](#requirements)
+- `--FS_path`: FreeSurfer installation folder (required unless `--samseg_dir` is given).
+- `--lst_path`: `lst` executable of the LST-AI environment (default: `lst` on `PATH`; not needed with `--lstai_dir`).
+- `--ants_path`: folder with the ANTs binaries (default: `PATH`).
+- `--greedy_path`: folder with the `greedy` executable (default: `PATH`; not needed with `--lstai_dir`).
+
+*Pipeline settings*
+- `--erosion_element`: size of the structuring element (in voxels) for the erosion of the NAWM mask (default: `3 3 3`).
+- `--WM_label`: WM labels of the SAMSEG segmentation (default: `2 41`).
+- `--intensity_map`: additionally save the NAWM-masked bias-corrected T1w image.
+
+*Computing resources*
+- `--n_jobs`: number of sessions processed in parallel (default: `1`).
+- `--threads`: number of threads per session, used by SAMSEG, LST-AI, greedy and ANTs (default: `4`).
+- `--device`: GPU ID (e.g. `0`) or `cpu`, used by LST-AI (default: `0`).
+
+*Run control*
+- `--overwrite`: process sessions again that were already processed (by default they are skipped).
+- `--keep_temp`: keep the temp folder of successfully processed sessions (the temp folders of failed sessions are always kept for debugging).
+- `--dry_run`: only report the sessions found and their input problems and check the external tools, without processing anything.
+
+**Notes**
 - The database is expected in BIDS format: `sub-<label>/ses-<label>/anat/` (or `sub-<label>/anat/` without sessions),
   with exactly one T1w image (`*T1w.nii.gz`) and one FLAIR image (`*FLAIR.nii.gz`) per session.
   If a session contains several T1w images, choose one with a more specific `--t1_suffix` (e.g. `--t1_suffix acq-mprage_T1w.nii.gz`); the same applies to `--flair_suffix`.
   The T1w file names have to be BIDS names (`sub-<label>[_ses-<label>]_..._T1w.nii.gz`): their subject and session are used to name the output files.
-- Results are written to `<bids_dir>/derivatives/NAWM_pipeline/sub-<label>/ses-<label>/anat/` (change with `--output_dir`), see [Output files](#output-files-per-session).
+- Results are written to `<output_dir>/sub-<label>/ses-<label>/anat/`, see [Output files](#output-files-per-session); the temp folder of a session is `<output_dir>/sub-<label>/ses-<label>/temp/`.
 - One log file per session and a summary table of each run (`summary_<date>_<time>.csv`) are written to `<output_dir>/logs/`.
-- Sessions that were already processed are skipped, so the script can simply be started again after an interruption or when new sessions are added. Use `--overwrite` to process them again.
-- To process only some sessions, list them in a csv file and pass it with `--cohort /path/to/cohort.csv`.
-  The file needs the columns `subID` and `sesID`, one row per session, with the IDs without `sub-`/`ses-`:
+- Sessions that were already processed are skipped, so the script can simply be started again after an interruption or when new sessions are added.
+- The `--cohort` file needs the columns `subID` and `sesID`, one row per session, with the IDs without `sub-`/`ses-`:
   ```
   subID,sesID
   01,01
@@ -142,12 +178,8 @@ python3 pipeline/run_nawm_database.py \
   List each session only once (a session listed twice is processed twice, with `--n_jobs` > 1 possibly at the same time in the same folders).
   Listed sessions that are not found in the database are reported as input problems.
   `--cohort` only works for databases with session folders (`sub-<label>/ses-<label>/anat/`); without sessions, process the whole database.
-- `--n_jobs` sessions are processed in parallel with `--threads` threads each.
-- The temp folder of a session is deleted after successful processing (keep it with `--keep_temp`) and kept for debugging if processing failed.
 
 One session takes about 15–20 minutes with 8 threads and a GPU (most of it SAMSEG). Per session the results need about 25 MB, the temp folder about 180 MB while the session is processed (1 mm isotropic images).
-
-Run `python3 pipeline/run_nawm_database.py --help` for all options.
 
 #### Using existing SAMSEG and LST-AI results
 If SAMSEG results of the database already exist, pass their folder with `--samseg_dir`. SAMSEG is then not run (and `--FS_path` is not needed), so a session takes about 1 minute with a GPU:
@@ -204,11 +236,38 @@ python3 processing/nawm.py \
     --greedy_path /path/to/greedy/bin \
     --threads 8
 ```
+**Options** (`python3 processing/nawm.py --help` shows the same list)
+
+*Input and output*
+- `--t1`: the T1w image (`.nii.gz`, required).
+- `--flair`: the FLAIR image (`.nii.gz`, required).
+- `--output`: folder for the results (required; created if it does not exist).
+- `--temp`: folder for the intermediate files, kept after the run (default: a temporary folder inside the output folder, deleted at the end).
+  Use an empty folder: intermediate files that already exist may be reused.
+
+*Existing segmentations*, see [Using existing SAMSEG and LST-AI results](#using-existing-samseg-and-lst-ai-results)
+- `--samseg_seg`: existing SAMSEG segmentation (`.nii.gz`, in the space of the T1w image); SAMSEG is then not run.
+  The files ending in `samseg.stats` and `sbtiv.stats` have to be in the same folder.
+- `--lstai_seg`: existing LST-AI lesion mask in T1w space (`.nii.gz`), only with `--masking_only`.
+  The files ending in `lesion_stats.csv` and `annotated_lesion_stats.csv` have to be in the same folder.
+- `--masking_only`: use the existing segmentations `--samseg_seg` and `--lstai_seg`; SAMSEG and LST-AI are not run (only ANTs is needed).
+
+*External tools*, see [Requirements](#requirements)
+- `--FS_path`: FreeSurfer installation folder (required unless `--samseg_seg` is given).
+- `--lst_path`: `lst` executable of the LST-AI environment (default: `lst` on `PATH`; not needed with `--masking_only`).
+- `--ants_path`: folder with the ANTs binaries (default: `PATH`).
+- `--greedy_path`: folder with the `greedy` executable (default: `PATH`; not needed with `--masking_only`).
+
+*Pipeline settings*
+- `--erosion_element`: size of the structuring element (in voxels) for the erosion of the NAWM mask (default: `3 3 3`).
+- `--WM_label`: WM labels of the SAMSEG segmentation (default: `2 41`).
+- `--intensity_map`: additionally save the NAWM-masked bias-corrected T1w image.
+
+*Computing resources*
+- `--threads`: number of threads, used by SAMSEG, LST-AI and greedy (default: `1`).
+- `--device`: GPU ID (e.g. `0`) or `cpu`, used by LST-AI (default: `0`).
+
 `nawm.py` works with any file names; it writes the output files without the `sub-<label>_ses-<label>_` prefix (see below).
-Without `--temp`, a temporary folder is created inside the output folder and deleted at the end.
-With `--samseg_seg /path/to/..._seg.nii.gz`, an existing SAMSEG segmentation is used instead of running SAMSEG (`--FS_path` is then not needed).
-With `--masking_only` plus `--samseg_seg` and `--lstai_seg` (lesion mask in T1w space), SAMSEG and LST-AI are not run.
-The stats files have to be in the same folder as the segmentations, see [Using existing SAMSEG and LST-AI results](#using-existing-samseg-and-lst-ai-results).
 
 ## Output files (per session)
 `run_nawm_database.py` puts the subject and session of the T1w image in front of all file names in the `anat` output folder,
