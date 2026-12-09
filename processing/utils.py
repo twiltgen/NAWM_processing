@@ -4,9 +4,15 @@ import shutil
 import re
 from pathlib import Path
 import nibabel as nib
+import numpy as np
 
 # FreeSurfer version the pipeline was validated with (SAMSEG results differ between versions)
 REQUIRED_FS_VERSION = '7.3.2'
+
+# stats files of a SAMSEG segmentation and of an LST-AI lesion mask. When existing segmentations are used, these files
+# are searched in the folder of the segmentation (file names ending with these names, see find_stats_files).
+SAMSEG_STATS = ('samseg.stats', 'sbtiv.stats')
+LSTAI_STATS = ('lesion_stats.csv', 'annotated_lesion_stats.csv')
 
 # bids helpers
 def getSubjectID(path):
@@ -153,8 +159,40 @@ def report_missing_sessions(df, sessions, what):
         print(f'WARNING: no {what} for {len(missing)} session(s): '
               + ', '.join(f'sub-{sub}' + (f'_ses-{ses}' if ses else '') for sub, ses in missing))
 
+def find_stats_files(seg_path, stats_names):
+    """
+    This function finds the stats files of an existing segmentation: for each name in stats_names, the one file in
+    the folder of the segmentation whose name ends with this name (e.g. sub-01_ses-01_space-T1w_samseg.stats for
+    samseg.stats). For lesion_stats.csv, the file ending with annotated_lesion_stats.csv is not counted.
+
+    Parameters:
+    -----------
+    seg_path : str
+        Path of the existing segmentation (SAMSEG segmentation or LST-AI lesion mask)
+    stats_names : tuple of str
+        Names of the stats files (SAMSEG_STATS or LSTAI_STATS)
+
+    Returns:
+    --------
+    stats : dict
+        Path of each stats file, by name (e.g. stats['samseg.stats'])
+    """
+    folder = Path(seg_path).parent
+    stats, problems = {}, []
+    for name in stats_names:
+        files = sorted(f.name for f in folder.iterdir()
+                       if f.is_file() and f.name.endswith(name) and not f.name.endswith(f'annotated_{name}'))
+        if len(files) == 1:
+            stats[name] = str(folder / files[0])
+        else:
+            problems.append(f'{len(files)} files ending with {name}' + (f' ({", ".join(files)})' if files else ''))
+    if problems:
+        raise FileNotFoundError(f'The folder of {seg_path} has to contain exactly one file ending with each of '
+                                f'{", ".join(stats_names)}, but it contains {"; ".join(problems)}.')
+    return stats
+
 # dependency helpers
-def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='', full_mode=True):
+def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='', run_samseg=True, run_lstai=True):
     """
     This function checks that all external tools required by the NAWM pipeline can be found, so that the
     pipeline fails right away with a clear message instead of after hours of processing.
@@ -166,14 +204,16 @@ def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='',
     ants_path : str
         Folder containing the ANTs binaries (N4BiasFieldCorrection), or '' to search the PATH
     fs_path : str
-        Path to the FreeSurfer installation (FREESURFER_HOME), only checked if full_mode is True
+        Path to the FreeSurfer installation (FREESURFER_HOME), only checked if run_samseg is True
     lst_path : str
-        Path to the lst executable of the LST-AI environment (or 'lst' if it is on PATH), only checked if full_mode is True
+        Path to the lst executable of the LST-AI environment (or 'lst' if it is on PATH), only checked if run_lstai is True
     greedy_path : str
         Folder containing the greedy executable (or the path of the executable itself), or '' to search the PATH,
-        only checked if full_mode is True
-    full_mode : bool
-        True if SAMSEG and LST-AI are run (i.e. not --masking_only)
+        only checked if run_lstai is True
+    run_samseg : bool
+        True if SAMSEG is run (i.e. no existing SAMSEG segmentation is used)
+    run_lstai : bool
+        True if LST-AI is run (i.e. not --masking_only)
 
     Returns:
     --------
@@ -181,12 +221,12 @@ def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='',
     """
     problems = []
 
-    # ANTs (bias field correction), needed in both modes
+    # ANTs (bias field correction), needed in all modes
     if shutil.which('N4BiasFieldCorrection', path=ants_path or None) is None:
         where = f'in {ants_path}' if ants_path else 'on PATH (or set --ants_path)'
         problems.append(f'ANTs N4BiasFieldCorrection not found {where}.')
 
-    if full_mode:
+    if run_samseg:
         # FreeSurfer (SAMSEG)
         if not fs_path or not os.path.isfile(os.path.join(fs_path, 'SetUpFreeSurfer.sh')):
             problems.append(f'FreeSurfer not found: {fs_path or "(empty)"} does not contain SetUpFreeSurfer.sh (set --FS_path).')
@@ -199,6 +239,7 @@ def check_dependencies(ants_path='', fs_path='', lst_path='lst', greedy_path='',
                 print(f'WARNING: the pipeline was validated with FreeSurfer {REQUIRED_FS_VERSION}, '
                       f'but {fs_path} is version "{stamp}". SAMSEG results may differ.')
 
+    if run_lstai:
         # LST-AI (v2.0.0 installs HD-BET and greedy as Python packages in its own environment)
         if shutil.which(lst_path) is None:
             problems.append(f'LST-AI executable not found: {lst_path} (set --lst_path).')
@@ -246,3 +287,26 @@ def harmonize_affines(input_path, output_path):
     img.set_qform(affine, code=code)
     img.set_sform(affine, code=code)
     nib.save(img, output_path)
+
+def check_same_grid(image_path, reference_path):
+    """
+    This function checks that an image (e.g. an existing segmentation) is on the voxel grid of a reference image
+    (e.g. the T1w image): same dimensions and same affine (as read by nibabel). It raises a ValueError otherwise,
+    e.g. for a lesion mask in FLAIR space.
+
+    Parameters:
+    -----------
+    image_path : str
+        Path of the image to check
+    reference_path : str
+        Path of the reference image
+
+    Returns:
+    --------
+    None
+    """
+    image, reference = nib.load(image_path), nib.load(reference_path)
+    if image.shape[:3] != reference.shape[:3] or not np.allclose(image.affine, reference.affine, atol=1e-3):
+        raise ValueError(f'{image_path} is not in the space of {reference_path} (dimensions {image.shape[:3]} '
+                         f'vs {reference.shape[:3]}, affines differ by up to '
+                         f'{np.abs(image.affine - reference.affine).max():.3g}).')
