@@ -95,8 +95,11 @@ Keep the data in the Linux file system of WSL (e.g. in `$HOME`); processing data
 </details>
 
 ### Python
+Clone the repository and install the Python packages in a virtual environment.
 The pipeline was developed and tested with Python 3.13 and the package versions in `requirements.txt`:
 ```bash
+git clone https://github.com/twiltgen/NAWM_processing.git
+cd NAWM_processing
 python3 -m venv nawm_env
 source nawm_env/bin/activate
 pip install -r requirements.txt
@@ -109,6 +112,7 @@ pip install matplotlib nibabel numpy pandas "scikit-image>=0.19" "scipy>=1.9"
 ```
 
 ## Usage
+Run the commands below in the repository folder (`NAWM_processing`), with the Python environment activated (`source nawm_env/bin/activate`).
 The processing scripts (`run_nawm_database.py` for a whole database, `nawm.py` for one image pair) check that all external tools can be found before they start processing.
 LST-AI runs on GPU 0 by default (`--device 0`); use `--device cpu` on machines without a GPU (much slower).
 
