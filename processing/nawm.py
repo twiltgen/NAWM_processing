@@ -9,6 +9,14 @@ REQUIRES (external tools, with the versions the pipeline was validated with)
 > LST-AI v2.0.0 (incl. HD-BET)                               --lst_path
 > greedy 1.3.0-alpha (lesion mask registration)              --greedy_path
 > ANTs (N4BiasFieldCorrection)                               --ants_path
+
+MODES
+> default:                                       N4, SAMSEG, LST-AI, lesion mask registration, NAWM mask, intensity features
+> --samseg_seg:                                  existing SAMSEG segmentation, SAMSEG is not run (FreeSurfer not needed)
+> --masking_only with --samseg_seg, --lstai_seg: existing SAMSEG segmentation and LST-AI lesion mask (T1w space),
+                                                 SAMSEG and LST-AI are not run (only ANTs needed)
+The stats files of existing segmentations (samseg.stats, sbtiv.stats; lesion_stats.csv, annotated_lesion_stats.csv)
+have to be in the same folder as the segmentation (file names ending with these names).
 """
 import os
 import sys
@@ -28,7 +36,8 @@ from processing.create_NAWM import create_NAWM_mask
 from processing.extract_intensity_features import extract_intensity_features, save_masked_image
 from processing.lst_ai import process_lst_ai
 from processing.registration import apply_warp_label
-from processing.utils import harmonize_affines, check_dependencies
+from processing.utils import (harmonize_affines, check_dependencies, check_same_grid, find_stats_files,
+                              SAMSEG_STATS, LSTAI_STATS)
 
 if __name__ == "__main__":
 
@@ -50,12 +59,14 @@ if __name__ == "__main__":
     parser.add_argument('--samseg_seg',
                         dest='samseg_seg',
                         default='',
-                        help='Path to SAMSEG segmentation nifti file.',
+                        help='Path to an existing SAMSEG segmentation (nii.gz, in the space of the T1w image); SAMSEG is '
+                             'then not run. samseg.stats and sbtiv.stats have to be in the same folder.',
                         type=str)
     parser.add_argument('--lstai_seg',
                         dest='lstai_seg',
                         default='',
-                        help='Path to LST-AI segmentation nifti file.',
+                        help='Path to an existing LST-AI lesion mask in the space of the T1w image (nii.gz), only with '
+                             '--masking_only. lesion_stats.csv and annotated_lesion_stats.csv have to be in the same folder.',
                         type=str)
     
     # Output Images
@@ -76,7 +87,8 @@ if __name__ == "__main__":
     parser.add_argument('--masking_only',
                         action='store_true',
                         dest='masking_only',
-                        help='Only create the NAWM from existing segmentations (does not run full SAMSEG and LST-AI).')
+                        help='Only create the NAWM mask from existing segmentations (--samseg_seg and --lstai_seg), '
+                             'SAMSEG and LST-AI are not run.')
 
     # Model Settings
     parser.add_argument('--erosion_element',
@@ -102,7 +114,7 @@ if __name__ == "__main__":
     # Computing Resources
     parser.add_argument('--FS_path',
                         dest='fs_path',
-                        help='Path to the FreeSurfer installation (FREESURFER_HOME, validated with v7.3.2). Required unless --masking_only is set.',
+                        help='Path to the FreeSurfer installation (FREESURFER_HOME, validated with v7.3.2). Required unless --samseg_seg is given.',
                         type=str,
                         default='')
 
@@ -144,10 +156,19 @@ if __name__ == "__main__":
     assert str(args.t1).endswith(".nii.gz"), 'Please provide T1w as a zipped nifti.'
     assert str(args.flair).endswith(".nii.gz"), 'Please provide FLAIR as a zipped nifti.'
     if args.masking_only:
-        assert os.path.exists(args.samseg_seg), 'NAWM aborted. Please provide SAMSEG segmentation as a zipped nifti.'
-        assert os.path.exists(args.lstai_seg), 'NAWM aborted. Please provide LST-AI segmentation as a zipped nifti.'
+        assert os.path.exists(args.samseg_seg), 'NAWM aborted. --masking_only needs an existing SAMSEG segmentation (--samseg_seg).'
+        assert os.path.exists(args.lstai_seg), 'NAWM aborted. --masking_only needs an existing LST-AI lesion mask in T1w space (--lstai_seg).'
+    else:
+        assert not args.lstai_seg, 'NAWM aborted. An existing LST-AI lesion mask (--lstai_seg) can only be used with --masking_only.'
+        assert not args.samseg_seg or os.path.exists(args.samseg_seg), 'NAWM aborted. SAMSEG segmentation (--samseg_seg) does not exist.'
+    for seg in (args.samseg_seg, args.lstai_seg):
+        assert not seg or seg.endswith('.nii.gz'), f'Please provide {seg} as a zipped nifti (e.g. convert seg.mgz with mri_convert).'
     assert not os.path.isfile(args.output), 'Please provide an output directory path, not a filename.'
-    assert args.masking_only or os.path.exists(args.fs_path), 'Please provide a valid path to the FreeSurfer installation via --FS_path.'
+    assert args.samseg_seg or os.path.exists(args.fs_path), 'Please provide a valid path to the FreeSurfer installation via --FS_path.'
+
+    # steps that are run; otherwise the existing segmentations are used
+    run_samseg = not args.samseg_seg
+    run_lstai = not args.masking_only
 
     # check that all external tools can be found before starting the (long) processing
     try:
@@ -155,19 +176,27 @@ if __name__ == "__main__":
                            fs_path=args.fs_path,
                            lst_path=args.lst_path,
                            greedy_path=args.greedy_path,
-                           full_mode=not args.masking_only)
+                           run_samseg=run_samseg,
+                           run_lstai=run_lstai)
     except RuntimeError as error:
         print(f'NAWM aborted. {error}')
         sys.exit(1)
 
-    if os.path.isfile(args.samseg_seg) and not args.masking_only:
-        print("Existing SAMSEG segmentation may only be used with --masking_only flag.")
-        print("Aborted.")
+    # existing segmentations: their stats files have to be in the same folder, and they have to be in the space of the
+    # T1w image (they are combined voxel-wise with it), e.g. not a lesion mask in FLAIR space
+    try:
+        existing_samseg_stats = {} if run_samseg else find_stats_files(args.samseg_seg, SAMSEG_STATS)
+        existing_lstai_stats = {} if run_lstai else find_stats_files(args.lstai_seg, LSTAI_STATS)
+        for seg in (args.samseg_seg, args.lstai_seg):
+            if seg:
+                check_same_grid(seg, args.t1)
+    except (FileNotFoundError, ValueError) as error:
+        print(f'NAWM aborted. {error}')
         sys.exit(1)
-    if os.path.isfile(args.lstai_seg) and not args.masking_only:
-        print("Existing LST-AI segmentation may only be used with --masking_only flag.")
-        print("Aborted.")
-        sys.exit(1)
+    if not run_samseg:
+        print(f'{datetime.now()} Using the existing SAMSEG segmentation {args.samseg_seg} (SAMSEG is not run).')
+    if not run_lstai:
+        print(f'{datetime.now()} Using the existing LST-AI lesion mask {args.lstai_seg} (LST-AI is not run).')
 
     # convert input
     str_element = np.ones(tuple(args.erosion_element))
@@ -199,15 +228,16 @@ if __name__ == "__main__":
     harmonize_affines(args.flair, harmonized_flair)
     args.t1 = harmonized_t1
     args.flair = harmonized_flair
-    # Existing segmentations (--masking_only) are combined voxel-wise with the T1w image, and the
-    # header of the SAMSEG segmentation is used for the NAWM mask, so they have to be harmonized
-    # the same way or they would disagree with the harmonized T1w image.
-    if args.masking_only:
+    # Existing segmentations are combined voxel-wise with the T1w image, and the header of the SAMSEG
+    # segmentation is used for the NAWM mask, so they have to be harmonized the same way or they would
+    # disagree with the harmonized T1w image.
+    if not run_samseg:
         harmonized_samseg_seg = os.path.join(work_dir, 'input_samseg_seg.nii.gz')
-        harmonized_lstai_seg = os.path.join(work_dir, 'input_lstai_seg.nii.gz')
         harmonize_affines(args.samseg_seg, harmonized_samseg_seg)
-        harmonize_affines(args.lstai_seg, harmonized_lstai_seg)
         args.samseg_seg = harmonized_samseg_seg
+    if not run_lstai:
+        harmonized_lstai_seg = os.path.join(work_dir, 'input_lstai_seg.nii.gz')
+        harmonize_affines(args.lstai_seg, harmonized_lstai_seg)
         args.lstai_seg = harmonized_lstai_seg
 
 
@@ -267,13 +297,12 @@ if __name__ == "__main__":
                  ants_path      = args.ants_path)
 
 
-    # run full processing pipeline if masking_only flag is not set
-    if not args.masking_only:
-
-        # copy FLAIR image to work directory (only needed if SAMSEG and LST-AI are run)
+    # copy FLAIR image to work directory (only needed if SAMSEG or LST-AI are run)
+    if run_samseg or run_lstai:
         shutil.copy(args.flair, path_orig_flair)
-        
-        # run SAMSEG segmentation
+
+    # run SAMSEG segmentation, or use the existing segmentation (--samseg_seg) and its stats files
+    if run_samseg:
         print(f'{datetime.now()} Running SAMSEG segmentation, this may take a while...')
         process_samseg(t1w              = path_orig_t1w,
                        flair            = path_orig_flair,
@@ -281,7 +310,16 @@ if __name__ == "__main__":
                        flair_reg_out    = path_samseg_flair,
                        freesurfer_path  = args.fs_path,
                        threads          = args.threads)
-        
+    else:
+        print(f'{datetime.now()} Copying the existing SAMSEG segmentation and stats files...')
+        os.makedirs(os.path.dirname(path_samseg_seg), exist_ok=True)
+        shutil.copy(args.samseg_seg, path_samseg_seg)
+        shutil.copy(existing_samseg_stats['samseg.stats'], path_samseg_stats)
+        shutil.copy(existing_samseg_stats['sbtiv.stats'], path_samseg_stast_tiv)
+
+    # run LST-AI and register the lesion mask to T1w space, or use the existing lesion mask in T1w space
+    # (--masking_only) and its stats files
+    if run_lstai:
         # run LST-AI
         print(f'{datetime.now()} Running LST-AI lesion segmentation...')
         process_lst_ai(t1w              = path_orig_t1w,
@@ -303,38 +341,23 @@ if __name__ == "__main__":
                          reverse        = True,
                          threads        = args.threads,
                          greedy_path    = args.greedy_path)
-        
-        # store relevant SAMSEG and LST-AI files in output directory
-        print(f'{datetime.now()} Storing SAMSEG and LST-AI results in output directory...')
-        shutil.copy(path_samseg_seg, os.path.join(args.output, filename_samseg_seg))
-        shutil.copy(path_lstai_les_mask_t1w, os.path.join(args.output, filename_lstai_les_mask))
-
-        shutil.copy(path_samseg_stats, os.path.join(args.output, filename_samseg_stats))
-        shutil.copy(path_samseg_stast_tiv, os.path.join(args.output, filename_samseg_stats_tiv))
-        shutil.copy(path_lstai_stats, os.path.join(args.output, filename_lstai_stats))
-        shutil.copy(path_lstai_stats_annotated, os.path.join(args.output, filename_lstai_stats_annotated))
-
-
-    # if masking_only flag is set, use the existing SAMSEG and LST-AI segmentations (assumed to be in T1w space)
     else:
-        print(f'{datetime.now()} NAWM processing assumes existing SAMSEG and LST-AI segmentations to be in T1w space.')
+        print(f'{datetime.now()} Copying the existing LST-AI lesion mask and stats files...')
+        os.makedirs(os.path.dirname(path_lstai_les_mask_t1w), exist_ok=True)
+        shutil.copy(args.lstai_seg, path_lstai_les_mask_t1w)
+        shutil.copy(existing_lstai_stats['lesion_stats.csv'], path_lstai_stats)
+        shutil.copy(existing_lstai_stats['annotated_lesion_stats.csv'], path_lstai_stats_annotated)
 
-        # check availability of required segmentations
-        if os.path.isfile(args.samseg_seg):
-            os.makedirs(os.path.dirname(path_samseg_seg), exist_ok=True)
-            shutil.copy(args.samseg_seg, path_samseg_seg)
-        else:
-            print(f'{datetime.now()} Existing SAMSEG segmentation does not exist.')
-            print(f'{datetime.now()} Please provide a valid path via --samseg_seg.')
-            sys.exit(1)
+    # store relevant SAMSEG and LST-AI files in output directory (also when existing segmentations are used, so that
+    # the output folder always contains the same files)
+    print(f'{datetime.now()} Storing SAMSEG and LST-AI results in output directory...')
+    shutil.copy(path_samseg_seg, os.path.join(args.output, filename_samseg_seg))
+    shutil.copy(path_lstai_les_mask_t1w, os.path.join(args.output, filename_lstai_les_mask))
 
-        if os.path.isfile(args.lstai_seg):
-            os.makedirs(os.path.dirname(path_lstai_les_mask_t1w), exist_ok=True)
-            shutil.copy(args.lstai_seg, path_lstai_les_mask_t1w)
-        else:
-            print(f'{datetime.now()} Existing LST-AI segmentation does not exist.')
-            print(f'{datetime.now()} Please provide a valid path via --lstai_seg.')
-            sys.exit(1)
+    shutil.copy(path_samseg_stats, os.path.join(args.output, filename_samseg_stats))
+    shutil.copy(path_samseg_stast_tiv, os.path.join(args.output, filename_samseg_stats_tiv))
+    shutil.copy(path_lstai_stats, os.path.join(args.output, filename_lstai_stats))
+    shutil.copy(path_lstai_stats_annotated, os.path.join(args.output, filename_lstai_stats_annotated))
 
 
     # create NAWM mask
