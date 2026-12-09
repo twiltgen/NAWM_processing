@@ -123,7 +123,7 @@ python3 pipeline/run_nawm_database.py \
     --FS_path /path/to/freesurfer \
     --lst_path /path/to/lst-ai_env/bin/lst \
     --ants_path /path/to/ants/bin \
-    --greedy_path /path/to/greedy/bin \
+    --greedy_path /path/to/greedy \
     --n_jobs 3 --threads 8
 ```
 Run it with `--dry_run` first: it reports the number of sessions found and their input problems and checks the external tools without processing anything.
