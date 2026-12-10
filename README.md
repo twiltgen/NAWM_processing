@@ -98,7 +98,7 @@ Keep the data in the Linux file system of WSL (e.g. in `$HOME`); processing data
 Clone the repository and install the Python packages in a virtual environment.
 The pipeline was developed and tested with Python 3.13 and the package versions in `requirements.txt`:
 ```bash
-git clone https://github.com/twiltgen/NAWM_processing.git
+git clone --branch v1.0.0 https://github.com/twiltgen/NAWM_processing.git
 python3 -m venv nawm_env
 source nawm_env/bin/activate
 cd NAWM_processing
